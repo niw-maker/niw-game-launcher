@@ -1,0 +1,32 @@
+// Ponte segura entre a interface e o processo principal.
+import { contextBridge, ipcRenderer } from 'electron';
+import type { Api, LauncherEvent } from '../shared/types';
+
+const api: Api = {
+  listGames: () => ipcRenderer.invoke('games:list'),
+  getGame: (id) => ipcRenderer.invoke('games:get', id),
+  updateGame: (id, patch) => ipcRenderer.invoke('games:update', id, patch),
+  removeGame: (id) => ipcRenderer.invoke('games:remove', id),
+  addGameManual: (p) => ipcRenderer.invoke('games:addManual', p),
+  pickExe: () => ipcRenderer.invoke('dialog:exe'),
+  pickFolder: () => ipcRenderer.invoke('dialog:folder'),
+  launchGame: (id) => ipcRenderer.invoke('games:launch', id),
+  openFolder: (id) => ipcRenderer.invoke('games:openFolder', id),
+  sessions: (id) => ipcRenderer.invoke('games:sessions', id),
+  daily: (id, days) => ipcRenderer.invoke('games:daily', id, days),
+  searchMetadata: (term) => ipcRenderer.invoke('meta:search', term),
+  applyMetadata: (id, appId) => ipcRenderer.invoke('meta:apply', id, appId),
+  refreshMissingMetadata: () => ipcRenderer.invoke('meta:refresh'),
+  getSettings: () => ipcRenderer.invoke('settings:get'),
+  setSettings: (patch) => ipcRenderer.invoke('settings:set', patch),
+  rescan: () => ipcRenderer.invoke('library:rescan'),
+  importPlaynite: () => ipcRenderer.invoke('import:playnite'),
+  importSteamPlaytime: () => ipcRenderer.invoke('import:steam'),
+  onEvent: (cb) => {
+    const fn = (_e: unknown, ev: LauncherEvent) => cb(ev);
+    ipcRenderer.on('launcher:event', fn);
+    return () => ipcRenderer.removeListener('launcher:event', fn);
+  },
+};
+
+contextBridge.exposeInMainWorld('api', api);

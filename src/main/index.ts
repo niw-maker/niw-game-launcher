@@ -1,0 +1,272 @@
+// Processo principal: janela, bandeja, vigia de processos e IPC.
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, protocol, shell, Tray } from 'electron';
+import { existsSync, mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import type { Game, LauncherEvent, Settings } from '@shared/types';
+import { Db } from './db';
+import { LibraryService } from './library/service';
+import { PlaytimeTracker, ProcessWatcher } from './watcher/processWatcher';
+import { DEFAULT_PLAYNITE, importPlaynite, importSteamPlaytime } from './import/importers';
+import { launchRaw } from './launch';
+import { searchSteamStore } from './metadata/steamStore';
+
+// NIWGL_DATA: pasta de dados alternativa (testes). NIWGL_SNAPSHOT: pasta onde o modo de teste salva
+// imagens renderizadas da própria página (fora da tela, sem capturar a tela do usuário).
+app.setPath('userData', process.env.NIWGL_DATA || join(app.getPath('appData'), 'NiwGameLauncher'));
+const SNAPSHOT_DIR = process.env.NIWGL_SNAPSHOT || null;
+app.setAppUserModelId('com.niw.gamelauncher');
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+  process.exit(0);
+}
+
+protocol.registerSchemesAsPrivileged([{ scheme: 'niwimg', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
+
+const DATA = app.getPath('userData');
+const IMAGES = join(DATA, 'imagens');
+mkdirSync(IMAGES, { recursive: true });
+const SCRIPTS = app.isPackaged ? join(process.resourcesPath, 'scripts') : join(app.getAppPath(), 'resources', 'scripts');
+const START_HIDDEN = process.argv.includes('--minimizado');
+
+const db = new Db(join(DATA, 'biblioteca.db'));
+const library = new LibraryService(db, IMAGES);
+const tracker = new PlaytimeTracker(db, () => library.watchedFolders());
+const watcher = new ProcessWatcher(join(SCRIPTS, 'process-watch.ps1'), (procs) => tracker.tick(procs));
+
+let win: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let quitting = false;
+
+const DEFAULT_SETTINGS: Settings = {
+  watchedFolders: [],
+  steamPath: null,
+  steamGridDbKey: null,
+  startWithWindows: true,
+  startMinimized: true,
+  closeToTray: true,
+  playnitePath: null,
+};
+
+function getSettings(): Settings {
+  const s = {} as Settings;
+  for (const k of Object.keys(DEFAULT_SETTINGS) as (keyof Settings)[]) (s as any)[k] = db.getSetting(k, DEFAULT_SETTINGS[k]);
+  return s;
+}
+
+function applyLoginItem(s: Settings) {
+  // em desenvolvimento e nos testes (pasta de dados alternativa) não registra no Windows
+  if (!app.isPackaged || process.env.NIWGL_DATA) return;
+  // o .exe portátil se extrai numa pasta temporária a cada abertura: registra o .exe original
+  const exe = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
+  app.setLoginItemSettings({ openAtLogin: s.startWithWindows, path: exe, args: s.startMinimized ? ['--minimizado'] : [] });
+}
+
+function send(e: LauncherEvent) {
+  win?.webContents.send('launcher:event', e);
+}
+
+function withRunning(g: Game | null): Game | null {
+  if (!g) return g;
+  g.running = tracker.runningIds().includes(g.id);
+  return g;
+}
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1400,
+    height: 860,
+    minWidth: 960,
+    minHeight: 600,
+    backgroundColor: '#0f1218',
+    title: 'Niw Game Launcher',
+    icon: join(app.getAppPath(), 'build', 'icon.png'),
+    autoHideMenuBar: true,
+    show: false,
+    webPreferences: { preload: join(__dirname, '../preload/index.cjs'), sandbox: false, contextIsolation: true, offscreen: !!SNAPSHOT_DIR },
+  });
+  win.once('ready-to-show', () => { if (!START_HIDDEN && !SNAPSHOT_DIR) win?.show(); });
+  win.on('close', (ev) => {
+    if (!quitting && getSettings().closeToTray) { ev.preventDefault(); win?.hide(); }
+  });
+  win.on('closed', () => { win = null; });
+  win.webContents.setWindowOpenHandler(({ url }) => { void shell.openExternal(url); return { action: 'deny' }; });
+  if (process.env.ELECTRON_RENDERER_URL) void win.loadURL(process.env.ELECTRON_RENDERER_URL);
+  else void win.loadFile(join(__dirname, '../renderer/index.html'));
+}
+
+function showWindow() {
+  if (!win) createWindow();
+  win!.show();
+  if (win!.isMinimized()) win!.restore();
+  win!.focus();
+}
+
+function createTray() {
+  const iconPath = join(app.getAppPath(), 'build', 'icon.png');
+  const img = existsSync(iconPath) ? nativeImage.createFromPath(iconPath).resize({ width: 16, height: 16 }) : nativeImage.createEmpty();
+  tray = new Tray(img);
+  tray.setToolTip('Niw Game Launcher');
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: 'Abrir', click: showWindow },
+    { type: 'separator' },
+    { label: 'Sair', click: () => { quitting = true; app.quit(); } },
+  ]));
+  tray.on('double-click', showWindow);
+}
+
+function registerIpc() {
+  ipcMain.handle('games:list', () => {
+    const running = new Set(tracker.runningIds());
+    return db.listGames().map((g) => ({ ...g, running: running.has(g.id) }));
+  });
+  ipcMain.handle('games:get', (_e, id: number) => withRunning(db.getGame(id)));
+  ipcMain.handle('games:update', (_e, id: number, patch: Partial<Game>) => {
+    const cols: Record<string, string | number | null> = {};
+    if (patch.name !== undefined) cols.name = patch.name;
+    if (patch.exePath !== undefined) cols.exe_path = patch.exePath;
+    if (patch.args !== undefined) cols.args = patch.args;
+    if (patch.workDir !== undefined) cols.work_dir = patch.workDir;
+    if (patch.favorite !== undefined) cols.favorite = patch.favorite ? 1 : 0;
+    if (patch.hidden !== undefined) cols.hidden = patch.hidden ? 1 : 0;
+    if (patch.trackPlaytime !== undefined) cols.track_playtime = patch.trackPlaytime ? 1 : 0;
+    if (patch.completed !== undefined) { cols.completed = patch.completed ? 1 : 0; cols.completed_at = patch.completed ? Date.now() : null; }
+    db.patchRaw(id, cols);
+    if (patch.exePath !== undefined || patch.trackPlaytime !== undefined) tracker.rebuildIndex();
+    return withRunning(db.getGame(id));
+  });
+  ipcMain.handle('games:remove', (_e, id: number) => { db.deleteGame(id); tracker.rebuildIndex(); });
+  ipcMain.handle('games:addManual', (_e, path: string) => {
+    const id = library.addManual(path);
+    tracker.rebuildIndex();
+    return db.getGame(id);
+  });
+  ipcMain.handle('dialog:exe', async () => {
+    const r = await dialog.showOpenDialog(win!, { properties: ['openFile'], filters: [{ name: 'Jogos', extensions: ['exe', 'bat', 'cmd', 'lnk', 'url'] }] });
+    return r.canceled ? null : r.filePaths[0];
+  });
+  ipcMain.handle('dialog:folder', async () => {
+    const r = await dialog.showOpenDialog(win!, { properties: ['openDirectory'] });
+    return r.canceled ? null : r.filePaths[0];
+  });
+  ipcMain.handle('games:launch', async (_e, id: number) => {
+    const r = db.rawGame(id);
+    if (!r) return { ok: false, message: 'Jogo não encontrado' };
+    tracker.launchedByUs.add(id);
+    const res = await launchRaw(r);
+    if (!res.ok) tracker.launchedByUs.delete(id);
+    return res;
+  });
+  ipcMain.handle('games:openFolder', (_e, id: number) => {
+    const r = db.rawGame(id);
+    const dir = (r?.install_dir ?? r?.work_dir) as string | undefined;
+    if (dir) void shell.openPath(dir);
+  });
+  ipcMain.handle('games:sessions', (_e, id: number) => db.sessions(id));
+  ipcMain.handle('games:daily', (_e, id: number, days: number) => db.daily(id, days));
+  ipcMain.handle('meta:search', (_e, term: string) => searchSteamStore(term));
+  ipcMain.handle('meta:apply', async (_e, id: number, appId: number) => {
+    await library.applyMetadata(id, appId);
+    return withRunning(db.getGame(id));
+  });
+  ipcMain.handle('meta:refresh', () => library.fetchMissingMetadata());
+  ipcMain.handle('settings:get', () => getSettings());
+  ipcMain.handle('settings:set', (_e, patch: Partial<Settings>) => {
+    for (const [k, v] of Object.entries(patch)) db.setSetting(k, v);
+    const s = getSettings();
+    if (patch.watchedFolders) { library.startWatching(); void Promise.resolve().then(() => library.rescan()); }
+    if (patch.startWithWindows !== undefined || patch.startMinimized !== undefined) applyLoginItem(s);
+    return s;
+  });
+  ipcMain.handle('library:rescan', () => { const r = library.rescan(); tracker.rebuildIndex(); return r; });
+  ipcMain.handle('import:playnite', async () => {
+    const r = await importPlaynite(db, library, getSettings().playnitePath || DEFAULT_PLAYNITE, join(SCRIPTS, 'playnite-export.ps1'));
+    tracker.rebuildIndex();
+    return r;
+  });
+  ipcMain.handle('import:steam', () => importSteamPlaytime(db, library));
+}
+
+/** Primeira vez: traz tudo o que já existe (Playnite, Steam, pasta de repacks). */
+async function firstRun() {
+  if (db.getSetting('firstRunDone', false)) return;
+  const repacks = 'C:\\Users\\Lucas\\Documents\\meu launcher jogos\\jogoshydra';
+  if (existsSync(repacks)) db.setSetting('watchedFolders', [repacks]);
+  library.rescan();
+  try { await importPlaynite(db, library, DEFAULT_PLAYNITE, join(SCRIPTS, 'playnite-export.ps1')); } catch (e) { console.error('[playnite]', e); }
+  importSteamPlaytime(db, library);
+  db.setSetting('firstRunDone', true);
+  tracker.rebuildIndex();
+  send({ type: 'library-changed' });
+}
+
+app.on('second-instance', showWindow);
+
+app.whenReady().then(async () => {
+  protocol.handle('niwimg', (req) => {
+    const p = decodeURIComponent(new URL(req.url).pathname.replace(/^\//, ''));
+    return net.fetch(pathToFileURL(p).toString());
+  });
+  registerIpc();
+  createWindow();
+  createTray();
+  applyLoginItem(getSettings());
+
+  library.on('changed', () => { tracker.rebuildIndex(); send({ type: 'library-changed' }); });
+  library.on('toast', (m: string) => send({ type: 'toast', message: m }));
+  tracker.on('started', (id: number) => send({ type: 'game-started', gameId: id }));
+  tracker.on('stopped', (id: number) => send({ type: 'game-stopped', gameId: id }));
+
+  tracker.rebuildIndex();
+  watcher.start();
+  library.startWatching();
+  await firstRun();
+  library.rescan();
+  tracker.rebuildIndex();
+  if (SNAPSHOT_DIR) void runSnapshots(SNAPSHOT_DIR);
+});
+
+/** Modo de teste: espera os metadados, renderiza telas da própria página em PNG e sai. */
+async function runSnapshots(dir: string) {
+  const { writeFileSync } = await import('node:fs');
+  const wait = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
+  const steps = (process.env.NIWGL_SNAPSHOT_STEPS || 'biblioteca').split(',');
+  const waitMeta = Number(process.env.NIWGL_SNAPSHOT_WAIT || 20000);
+  await wait(waitMeta);
+  mkdirSync(dir, { recursive: true });
+  const shot = async (name: string) => {
+    const img = await win!.webContents.capturePage();
+    writeFileSync(join(dir, `${name}.png`), img.toPNG());
+  };
+  const js = (code: string) => win!.webContents.executeJavaScript(code);
+  if (process.env.NIWGL_SNAPSHOT_JS) {
+    const { readFileSync } = await import('node:fs');
+    await js(readFileSync(process.env.NIWGL_SNAPSHOT_JS, 'utf8'));
+  }
+  for (const step of steps) {
+    const [kind, arg] = step.split(':');
+    if (kind === 'biblioteca') { await js(`document.querySelector('.sidebar nav button')?.click()`); }
+    if (kind === 'filtro') { await js(`[...document.querySelectorAll('.sidebar nav button')].find(b => b.textContent.includes(${JSON.stringify(arg)}))?.click()`); }
+    if (kind === 'jogo') { await js(`[...document.querySelectorAll('.card')].find(c => c.title.includes(${JSON.stringify(arg)}))?.click()`); }
+    if (kind === 'config') { await js(`document.querySelector('.settings-btn')?.click()`); }
+    if (kind === 'esperar') { await wait(Number(arg) || 0); }
+    if (kind === 'rolar') { await js(`document.querySelector('.content').scrollTop = ${Number(arg) || 0}`); }
+    await wait(1500);
+    await shot(step.replace(/[^a-z0-9]+/gi, '_'));
+  }
+  const report = { games: db.listGames().length, running: tracker.runningIds(), jogos: db.listGames().filter((g) => g.playtimeSeconds > 0 || db.sessions(g.id).length).map((g) => ({ nome: g.name, exe: g.exePath, segundos: g.playtimeSeconds, recentes: g.recentSeconds, fav: g.favorite, zerado: g.completed, sessoes: db.sessions(g.id) })) };
+  writeFileSync(join(dir, 'relatorio.json'), JSON.stringify(report, null, 2));
+  quitting = true;
+  app.quit();
+}
+
+app.on('window-all-closed', () => { /* continua na bandeja */ });
+
+app.on('before-quit', () => {
+  quitting = true;
+  watcher.stop();
+  library.stopWatching();
+  tracker.closeAll();
+  db.close();
+});

@@ -1,0 +1,11 @@
+node_modules/
+out/
+dist/
+*.log
+.env*
+# dados do usuário nunca vão para o git
+userdata/
+test/tmp/
+
+# atalho local para abrir o Claude Code
+abrir claude aqui.bat

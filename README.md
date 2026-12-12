@@ -1,0 +1,63 @@
+# Niw Game Launcher
+
+Launcher de jogos pessoal que junta tudo num lugar só:
+- biblioteca;
+- horas jogadas;
+- contas Steam isoladas;
+- saves na nuvem;
+- loja de repacks.
+
+Feito para uso próprio, no lugar de Playnite + Ludusavi + rclone + TcNo + Hydra.
+
+## Estado atual (v0.1.0)
+
+- **Biblioteca com escaneamento automático:** cada subpasta de uma pasta vigiada vira um jogo. Uma pasta nova aparece sozinha em até 15 s, com aviso.
+  - O executável é escolhido automaticamente: ignora desinstaladores, redistribuíveis e relatórios de erro, e dá preferência ao nome parecido com o do jogo.
+  - Pastas que só têm o instalador do repack ficam de fora.
+  - O nome é limpo de tags como `[DODI Repack]`, `-InsaneRamZes`, `v1.2.3`, `(2020)`.
+- **Jogos da Steam** entram sozinhos pelos `appmanifest_*.acf`, já com a conta dona (`LastOwner`).
+- **Metadados da loja da Steam:** capa vertical, banner, descrição, gêneros, desenvolvedora e data. Se a capa vier errada, a tela "Corrigir capa e dados" permite escolher outra.
+- **Horas jogadas como na Steam:** total, últimas 2 semanas, última vez, gráfico de 30 dias e lista de sessões.
+  - As horas contam **mesmo se o jogo for aberto pela Steam, por atalho ou pelo Hydra**. O launcher fica na bandeja e vigia os processos a cada 5 s.
+  - Programas da Steam (Wallpaper Engine, Lossless Scaling...) não contam horas, mas isso pode ser ligado em cada jogo.
+- **Favoritos e zerados** (com a data em que zerou), filtros e busca.
+- **Importação só de leitura:**
+  - do Playnite: horas, favoritos, capas e jogos fora da Steam;
+  - das horas da Steam: de todas as contas que já entraram na Steam principal.
+  - Importar de novo não soma as horas duas vezes.
+- Abre junto com o Windows, minimizado na bandeja.
+
+## Como usar
+
+1. Baixe `NiwGameLauncher-x.y.z-setup.exe` (instalador) ou `NiwGameLauncher-x.y.z-portable.exe` na página de releases.
+2. Na primeira abertura, o launcher:
+   - importa o Playnite (`Documents\meu launcher jogos\Playnite`);
+   - importa as horas da Steam;
+   - passa a vigiar a pasta `jogoshydra`.
+3. Em **Configurações**, dá para adicionar outras pastas vigiadas e repetir as importações.
+
+Os dados ficam em `%APPDATA%\NiwGameLauncher` (`biblioteca.db` e `imagens/`).
+
+## Desenvolvimento
+
+```
+npm install
+npm run dev        # app em modo desenvolvimento
+npm test           # testes (vitest)
+npm run typecheck
+npm run dist:win   # gera dist/*-portable.exe e *-setup.exe
+```
+
+- Electron 45 + React 19 + Vite + TypeScript. Banco `node:sqlite` (sem módulo nativo).
+- `src/main`: biblioteca, Steam, vigia de processos, importações. `src/renderer`: interface. `resources/scripts`: scripts PowerShell (leitura do Playnite e vigia de processos).
+- **Modo de teste:** renderiza as telas fora da tela, sem capturar a tela do usuário.
+  - `NIWGL_DATA=<pasta>`: usa uma pasta de dados separada.
+  - `NIWGL_SNAPSHOT=<pasta>`: salva PNGs das telas e um `relatorio.json`, depois fecha.
+  - `NIWGL_SNAPSHOT_STEPS=biblioteca,filtro:Favoritos,jogo:Nome,config,esperar:ms`: passos do roteiro.
+  - `NIWGL_SNAPSHOT_JS=<arquivo.js>`: roteiro executado na página antes dos passos.
+
+## Próximas versões
+
+- **v0.2.0:** Steam própria do launcher com as contas extras, troca automática para a conta dona do jogo, modo offline e botão "abrir online" para renovar o Denuvo.
+- **v0.3.0:** saves na nuvem com motor próprio (Google Drive + servidor niwzinn) e backup automático depois de cada sessão.
+- **v0.4.0:** loja de repacks compatível com as fontes do Hydra, com downloads e instalação.
