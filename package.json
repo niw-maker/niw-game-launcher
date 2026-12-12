@@ -1,7 +1,7 @@
 {
   "name": "niw-game-launcher",
   "productName": "Niw Game Launcher",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Launcher de jogos pessoal: biblioteca, contas Steam isoladas, saves na nuvem, horas jogadas e loja de repacks, tudo em um",
   "author": "Lucas",
@@ -53,6 +53,9 @@
     "@types/node": "^24.19.5",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
+    "@types/ssh2-sftp-client": "^9.0.6",
+    "@types/yauzl": "^3.4.0",
+    "@types/yazl": "^3.3.1",
     "@vitejs/plugin-react": "^6.3.1",
     "electron": "^45.7.0",
     "electron-builder": "^26.18.0",
@@ -64,10 +67,15 @@
     "vitest": "^5.1.2"
   },
   "dependencies": {
-    "chokidar": "^6.0.1"
+    "chokidar": "^6.0.1",
+    "ssh2-sftp-client": "^13.0.1",
+    "yauzl": "^3.4.0",
+    "yazl": "^3.3.1"
   },
   "allowScripts": {
     "electron@45.7.0": true,
-    "electron-winstaller@5.4.0": true
+    "electron-winstaller@5.4.0": true,
+    "cpu-features@0.0.10": false,
+    "ssh2@1.17.0": false
   }
 }

@@ -12,6 +12,7 @@ import { searchSteamStore } from './metadata/steamStore';
 import { OwnSteam } from './steam/ownSteam';
 import { AccountLauncher } from './steam/accountLauncher';
 import { SteamService } from './steam/steamService';
+import { setupSaves } from './savesIpc';
 
 // NIWGL_DATA: pasta de dados alternativa (testes). NIWGL_SNAPSHOT: pasta onde o modo de teste salva
 // imagens renderizadas da própria página (fora da tela, sem capturar a tela do usuário).
@@ -37,6 +38,7 @@ const library = new LibraryService(db, IMAGES);
 const tracker = new PlaytimeTracker(db, () => library.watchedFolders());
 const accounts = new AccountLauncher(new OwnSteam(join(DATA, 'steam-contas')), join(DATA, 'sessao-conta.json'), (id) => tracker.runningIds().includes(id));
 const steam = new SteamService(db, library, accounts);
+let savesApi: ReturnType<typeof setupSaves> | null = null;
 const watcher = new ProcessWatcher(join(SCRIPTS, 'process-watch.ps1'), (procs) => {
   tracker.tick(procs);
   accounts.onSnapshot(procs);
@@ -160,6 +162,18 @@ function registerIpc() {
   ipcMain.handle('games:launch', async (_e, id: number, opts: { online?: boolean } = {}) => {
     const r = db.rawGame(id);
     if (!r) return { ok: false, message: 'Jogo não encontrado' };
+    // traz o save da nuvem se lá houver um mais novo (sem travar se a rede falhar)
+    if (savesApi) {
+      try {
+        const go = await Promise.race([
+          savesApi.saves.beforeLaunch(r, savesApi.ask),
+          new Promise<boolean>((ok) => setTimeout(() => ok(true), 45_000)),
+        ]);
+        if (!go) return { ok: false, message: 'Abertura cancelada' };
+      } catch (e: any) {
+        send({ type: 'toast', message: `Não consegui conferir o save na nuvem: ${e?.message ?? e}` });
+      }
+    }
     tracker.launchedByUs.add(id);
     const res = await steam.launch(r, !!opts.online);
     if (!res.ok) tracker.launchedByUs.delete(id);
@@ -245,6 +259,9 @@ app.whenReady().then(async () => {
     return net.fetch(pathToFileURL(p).toString());
   });
   registerIpc();
+  savesApi = setupSaves(db, DATA, () => [library.steamPath(), accounts.own.dir].filter((x): x is string => !!x), () => win);
+  savesApi.saves.on('toast', (m: string) => send({ type: 'toast', message: m }));
+  savesApi.saves.on('changed', (id: number) => send({ type: 'saves-changed', gameId: id }));
   createWindow();
   createTray();
   applyLoginItem(getSettings());
@@ -252,7 +269,14 @@ app.whenReady().then(async () => {
   library.on('changed', () => { tracker.rebuildIndex(); send({ type: 'library-changed' }); });
   library.on('toast', (m: string) => send({ type: 'toast', message: m }));
   tracker.on('started', (id: number) => send({ type: 'game-started', gameId: id }));
-  tracker.on('stopped', (id: number) => send({ type: 'game-stopped', gameId: id }));
+  tracker.on('stopped', (id: number) => {
+    send({ type: 'game-stopped', gameId: id });
+    // espera o jogo terminar de gravar e faz o backup do save
+    setTimeout(() => {
+      const r = db.rawGame(id);
+      if (r && savesApi) void savesApi.saves.afterSession(r).catch((e) => send({ type: 'toast', message: `Backup do save falhou: ${e?.message ?? e}` }));
+    }, 8000);
+  });
   accounts.on('status', (m: string) => send({ type: 'toast', message: m }));
   accounts.on('finished', (st: { kind: string }) => {
     send({ type: 'steam-changed' });
@@ -290,7 +314,7 @@ async function runSnapshots(dir: string) {
     if (kind === 'biblioteca') { await js(`document.querySelector('.sidebar nav button')?.click()`); }
     if (kind === 'filtro') { await js(`[...document.querySelectorAll('.sidebar nav button')].find(b => b.textContent.includes(${JSON.stringify(arg)}))?.click()`); }
     if (kind === 'jogo') { await js(`[...document.querySelectorAll('.card')].find(c => c.title.includes(${JSON.stringify(arg)}))?.click()`); }
-    if (kind === 'config') { await js(`document.querySelector('.settings-btn')?.click()`); }
+    if (kind === 'config') { await js(`[...document.querySelectorAll('.settings-btn')].find(b => b.textContent.includes('Configura'))?.click()`); }
     if (kind === 'botao') { await js(`[...document.querySelectorAll('button')].find(b => b.textContent.includes(${JSON.stringify(arg)}))?.click()`); }
     if (kind === 'esperar') { await wait(Number(arg) || 0); }
     if (kind === 'rolar') { await js(`document.querySelector('.content').scrollTop = ${Number(arg) || 0}`); }

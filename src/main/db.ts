@@ -52,6 +52,7 @@ const MIGRATIONS: string[] = [
      cover_file TEXT
    );`,
   `ALTER TABLE games ADD COLUMN steam_account TEXT;`,
+  `ALTER TABLE games ADD COLUMN save_paths TEXT;`,
 ];
 
 export interface ImportedData {

@@ -27,6 +27,17 @@ const api: Api = {
   rescan: () => ipcRenderer.invoke('library:rescan'),
   importPlaynite: () => ipcRenderer.invoke('import:playnite'),
   importSteamPlaytime: () => ipcRenderer.invoke('import:steam'),
+  saveInfo: (id, withRemote) => ipcRenderer.invoke('saves:info', id, withRemote ?? true),
+  backupNow: (id) => ipcRenderer.invoke('saves:backup', id),
+  restoreSave: (id, name) => ipcRenderer.invoke('saves:restore', id, name),
+  addSavePath: (id) => ipcRenderer.invoke('saves:addPath', id),
+  removeSavePath: (id, p) => ipcRenderer.invoke('saves:removePath', id, p),
+  cloudStatus: () => ipcRenderer.invoke('cloud:status'),
+  setCloud: (patch) => ipcRenderer.invoke('cloud:set', patch),
+  connectDrive: () => ipcRenderer.invoke('cloud:connectDrive'),
+  disconnectDrive: () => ipcRenderer.invoke('cloud:disconnectDrive'),
+  testRemote: (id) => ipcRenderer.invoke('cloud:test', id),
+  backupAll: () => ipcRenderer.invoke('saves:backupAll'),
   onEvent: (cb) => {
     const fn = (_e: unknown, ev: LauncherEvent) => cb(ev);
     ipcRenderer.on('launcher:event', fn);

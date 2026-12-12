@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { ImportResult, Settings } from '@shared/types';
 import { api } from './format';
+import { CloudSettings } from './CloudSettings';
 
 export function SettingsPage({ onToast, onChanged }: { onToast: (t: string) => void; onChanged: () => void }) {
   const [s, setS] = useState<Settings | null>(null);
@@ -40,6 +41,8 @@ export function SettingsPage({ onToast, onChanged }: { onToast: (t: string) => v
         <button disabled={!!busy} onClick={() => run('Horas da Steam', () => api().importSteamPlaytime())}>{busy === 'Horas da Steam' ? 'Importando…' : 'Importar horas da Steam'}</button>
         <button disabled={!!busy} onClick={async () => { setBusy('meta'); const n = await api().refreshMissingMetadata(); setBusy(null); onToast(`Metadados: ${n} jogos atualizados`); onChanged(); }}>Buscar capas que faltam</button>
       </section>
+
+      <CloudSettings onToast={onToast} />
 
       <section>
         <h2>Iniciar com o Windows</h2>

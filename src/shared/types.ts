@@ -56,6 +56,33 @@ export interface MetadataCandidate {
   image: string | null;
 }
 
+export interface SaveVersion {
+  name: string;
+  createdAt: number;
+  size: number;
+  local: boolean;
+  /** Destinos na nuvem onde a versão está. */
+  remotes: string[];
+}
+
+export interface SaveInfo {
+  locations: string[];
+  registry: string[];
+  fileCount: number;
+  totalBytes: number;
+  manualPaths: string[];
+  lastBackup: string | null;
+  pendingUpload: boolean;
+  versions: SaveVersion[];
+  remoteErrors: string[];
+  remotesConfigured: string[];
+}
+
+export interface CloudStatus {
+  sftp: { host: string; port: number; user: string; dir: string; enabled: boolean; publicKey: string; configured: boolean };
+  drive: { clientId: string; hasSecret: boolean; connected: boolean };
+}
+
 export interface Settings {
   watchedFolders: string[];
   steamPath: string | null;
@@ -96,7 +123,7 @@ export interface SteamStatus {
 }
 
 export interface LauncherEvent {
-  type: 'library-changed' | 'game-started' | 'game-stopped' | 'toast' | 'steam-changed';
+  type: 'library-changed' | 'game-started' | 'game-stopped' | 'toast' | 'steam-changed' | 'saves-changed';
   gameId?: number;
   message?: string;
 }
@@ -126,5 +153,16 @@ export interface Api {
   rescan(): Promise<ImportResult>;
   importPlaynite(): Promise<ImportResult>;
   importSteamPlaytime(): Promise<ImportResult>;
+  saveInfo(id: number, withRemote?: boolean): Promise<SaveInfo>;
+  backupNow(id: number): Promise<{ status: string; errors: string[] }>;
+  restoreSave(id: number, name: string): Promise<{ ok: boolean; message?: string }>;
+  addSavePath(id: number): Promise<SaveInfo | null>;
+  removeSavePath(id: number, path: string): Promise<SaveInfo>;
+  cloudStatus(): Promise<CloudStatus>;
+  setCloud(patch: { sftpHost?: string; sftpPort?: number; sftpUser?: string; sftpDir?: string; sftpEnabled?: boolean; googleClientId?: string; googleClientSecret?: string }): Promise<CloudStatus>;
+  connectDrive(): Promise<{ ok: boolean; message?: string }>;
+  disconnectDrive(): Promise<CloudStatus>;
+  testRemote(id: 'niwzinn' | 'gdrive'): Promise<{ ok: boolean; message: string }>;
+  backupAll(): Promise<{ done: number; withoutSave: number; errors: number }>;
   onEvent(cb: (e: LauncherEvent) => void): () => void;
 }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { DailyPlaytime, Game, MetadataCandidate, Session, SteamStatus } from '@shared/types';
 import { api, formatHours, formatLastPlayed, imgUrl } from './format';
+import { SavesPanel } from './SavesPanel';
 
 interface Props {
   game: Game;
@@ -76,6 +77,8 @@ export function GameDetail({ game, onBack, onChanged, onToast }: Props) {
               </div>
             ))}
           </div>
+          <h3>Saves</h3>
+          <SavesPanel game={game} onToast={onToast} />
           <h3>Sessões</h3>
           <div className="sessions">
             {sessions.slice(0, 15).map((s) => (

@@ -9,7 +9,25 @@ Launcher de jogos pessoal que junta tudo num lugar só:
 
 Feito para uso próprio, no lugar de Playnite + Ludusavi + rclone + TcNo + Hydra.
 
-## Estado atual (v0.2.0)
+## Estado atual (v0.3.0)
+
+### Saves na nuvem (v0.3.0)
+- **Motor próprio**, sem Ludusavi nem rclone. O launcher só usa como dados o manifesto aberto do projeto Ludusavi, que diz onde cada jogo guarda o save. Ele é baixado e atualizado uma vez por semana.
+- **Onde procura os saves:**
+  - caminhos do manifesto (`<winDocuments>`, `<winAppData>`, `<base>`, registro HKCU...);
+  - pastas dos emuladores de repack (Goldberg, GSE, CODEX, RUNE, EMPRESS, OnlineFix, SKIDROW...);
+  - pastas adicionadas à mão na tela do jogo.
+- **Backup automático depois de cada sessão**, mesmo com o jogo aberto por fora do launcher.
+  - Só faz um pacote novo se o save mudou.
+  - Guarda as 15 últimas versões no PC, em `%APPDATA%\NiwGameLauncher\saves`.
+- **Destinos:**
+  - **Servidor niwzinn** por SFTP, com a chave própria do launcher. A pasta no servidor é `~/niw-launcher-saves`.
+  - **Google Drive** pela API oficial, com escopo `drive.file` (o launcher só vê o que ele mesmo criou). A pasta no Drive é `NiwGameLauncher/saves`.
+  - Envio que falhar fica pendente e é tentado de novo.
+- **Antes de abrir pelo launcher:** se a nuvem tiver um save mais novo, ele é trazido. O save do PC é guardado antes como cópia de segurança.
+  - Se o save mudou nos dois lados, o launcher pergunta qual usar.
+  - A escolha "manter o deste PC" não é perguntada de novo.
+- **Histórico de versões** na tela do jogo, com "Restaurar" em cada uma.
 
 ### Contas Steam isoladas (v0.2.0)
 - **Steam própria do launcher:** uma cópia do `steam.exe` em `%APPDATA%\NiwGameLauncher\steam-contas`, que baixa o resto sozinha na primeira abertura. Ela fica só com as contas extras, e a Steam principal continua só com a sua conta.
@@ -73,5 +91,4 @@ npm run dist:win   # gera dist/*-portable.exe e *-setup.exe
 
 ## Próximas versões
 
-- **v0.3.0:** saves na nuvem com motor próprio (Google Drive + servidor niwzinn) e backup automático depois de cada sessão.
 - **v0.4.0:** loja de repacks compatível com as fontes do Hydra, com downloads e instalação.
