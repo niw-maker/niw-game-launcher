@@ -43,7 +43,8 @@ export function App() {
     void reload();
     let timer: number | undefined;
     const off = api().onEvent((e) => {
-      if (e.type === 'toast' && e.message) toast(e.message);
+      if ((e.type === 'toast' || e.type === 'update-available') && e.message) toast(e.message);
+      if (e.type === 'update-progress') return;
       // junta várias mudanças seguidas numa recarga só
       window.clearTimeout(timer);
       timer = window.setTimeout(() => void reload(), 300);

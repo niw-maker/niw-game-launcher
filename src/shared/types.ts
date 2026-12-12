@@ -134,6 +134,17 @@ export interface DownloadItem {
   extractedDir: string | null;
 }
 
+export interface UpdateInfo {
+  current: string;
+  latest: string;
+  available: boolean;
+  notes: string;
+  assetUrl: string | null;
+  assetSize: number | null;
+  /** Rodando como .exe portátil (troca o próprio .exe) ou instalado (roda o instalador). */
+  portable: boolean;
+}
+
 export interface Settings {
   watchedFolders: string[];
   steamPath: string | null;
@@ -176,9 +187,10 @@ export interface SteamStatus {
 }
 
 export interface LauncherEvent {
-  type: 'library-changed' | 'game-started' | 'game-stopped' | 'toast' | 'steam-changed' | 'saves-changed' | 'downloads-changed' | 'store-changed';
+  type: 'library-changed' | 'game-started' | 'game-stopped' | 'toast' | 'steam-changed' | 'saves-changed' | 'downloads-changed' | 'store-changed' | 'update-available' | 'update-progress';
   gameId?: number;
   message?: string;
+  progress?: number;
 }
 
 export interface Api {
@@ -231,5 +243,9 @@ export interface Api {
   downloadAction(id: number, action: 'pausar' | 'continuar' | 'remover' | 'apagar' | 'instalar' | 'pasta'): Promise<{ ok: boolean; message?: string }>;
   downloadsDir(): Promise<string>;
   setDownloadsDir(): Promise<string>;
+  appVersion(): Promise<string>;
+  checkUpdate(): Promise<{ info?: UpdateInfo; error?: string }>;
+  installUpdate(): Promise<{ ok: boolean; message?: string }>;
+  createShortcuts(where: { desktop: boolean; startMenu: boolean }): Promise<string[]>;
   onEvent(cb: (e: LauncherEvent) => void): () => void;
 }

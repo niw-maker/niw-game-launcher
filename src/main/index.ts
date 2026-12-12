@@ -14,6 +14,8 @@ import { AccountLauncher } from './steam/accountLauncher';
 import { SteamService } from './steam/steamService';
 import { setupSaves } from './savesIpc';
 import { setupStore } from './storeIpc';
+import { checkForUpdate, createShortcuts, downloadAndInstall, portableExe } from './updater';
+import type { UpdateInfo } from '@shared/types';
 
 // NIWGL_DATA: pasta de dados alternativa (testes). NIWGL_SNAPSHOT: pasta onde o modo de teste salva
 // imagens renderizadas da própria página (fora da tela, sem capturar a tela do usuário).
@@ -49,6 +51,7 @@ const watcher = new ProcessWatcher(join(SCRIPTS, 'process-watch.ps1'), (procs) =
 let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let quitting = false;
+let lastUpdate: UpdateInfo | null = null;
 
 const DEFAULT_SETTINGS: Settings = {
   watchedFolders: [],
@@ -246,6 +249,23 @@ function registerIpc() {
     return r;
   });
   ipcMain.handle('import:steam', () => importSteamPlaytime(db, library));
+  ipcMain.handle('app:version', () => app.getVersion());
+  ipcMain.handle('update:check', async () => {
+    try { lastUpdate = await checkForUpdate(); return { info: lastUpdate }; } catch (e: any) { return { error: String(e?.message ?? e) }; }
+  });
+  ipcMain.handle('update:install', async () => {
+    try {
+      const info = lastUpdate ?? await checkForUpdate();
+      if (!info.available) return { ok: false, message: 'Você já está na versão mais nova' };
+      quitting = true;
+      await downloadAndInstall(info, (pct) => send({ type: 'update-progress', progress: pct }));
+      return { ok: true };
+    } catch (e: any) {
+      quitting = false;
+      return { ok: false, message: String(e?.message ?? e) };
+    }
+  });
+  ipcMain.handle('app:shortcuts', (_e, w: { desktop: boolean; startMenu: boolean }) => createShortcuts(w));
 }
 
 /** Primeira vez: traz tudo o que já existe (Playnite, Steam, pasta de repacks). */
@@ -309,7 +329,36 @@ app.whenReady().then(async () => {
   library.rescan();
   tracker.rebuildIndex();
   if (SNAPSHOT_DIR) void runSnapshots(SNAPSHOT_DIR);
+  if (!process.env.NIWGL_DATA) {
+    void askShortcuts();
+    // procura versão nova ao abrir e a cada 6 horas
+    const check = async () => {
+      try {
+        lastUpdate = await checkForUpdate();
+        if (lastUpdate.available) send({ type: 'update-available', message: `Versão ${lastUpdate.latest} disponível. Atualize em Configurações.` });
+      } catch { /* sem internet */ }
+    };
+    setTimeout(check, 20_000);
+    setInterval(check, 6 * 3600_000);
+  }
 });
+
+/** Primeira abertura do .exe portátil: oferece atalhos na área de trabalho e no Menu Iniciar. */
+async function askShortcuts() {
+  if (!portableExe() || db.getSetting('askedShortcuts', false)) return;
+  db.setSetting('askedShortcuts', true);
+  const r = await dialog.showMessageBox({
+    type: 'question',
+    title: 'Niw Game Launcher',
+    message: 'Quer criar atalhos do Niw Game Launcher?',
+    detail: 'Os atalhos apontam para este arquivo portátil. Se você mover o arquivo depois, crie os atalhos de novo em Configurações.',
+    buttons: ['Área de trabalho e Menu Iniciar', 'Só na área de trabalho', 'Só no Menu Iniciar', 'Não criar'],
+    defaultId: 0,
+    cancelId: 3,
+  });
+  const where = [{ desktop: true, startMenu: true }, { desktop: true, startMenu: false }, { desktop: false, startMenu: true }][r.response];
+  if (where) createShortcuts(where);
+}
 
 /** Modo de teste: espera os metadados, renderiza telas da própria página em PNG e sai. */
 async function runSnapshots(dir: string) {
@@ -352,7 +401,7 @@ app.on('window-all-closed', () => { /* continua na bandeja */ });
 
 app.on('before-quit', () => {
   quitting = true;
-  storeApi?.downloader.stopAll();
+  void storeApi?.downloader.stopAll();
   watcher.stop();
   library.stopWatching();
   tracker.closeAll();

@@ -73,6 +73,9 @@ const MIGRATIONS: string[] = [
   `DELETE FROM imported;
    ALTER TABLE games ADD COLUMN playtime_manual INTEGER;
    ALTER TABLE store_sources ADD COLUMN hydra_id TEXT;`,
+  // torrents pelo aria2 embutido
+  `ALTER TABLE downloads ADD COLUMN kind TEXT;
+   ALTER TABLE downloads ADD COLUMN gid TEXT;`,
 ];
 
 export interface ImportedData {

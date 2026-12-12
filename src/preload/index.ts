@@ -52,6 +52,10 @@ const api: Api = {
   downloadAction: (id, action) => ipcRenderer.invoke('downloads:action', id, action),
   downloadsDir: () => ipcRenderer.invoke('downloads:dir'),
   setDownloadsDir: () => ipcRenderer.invoke('downloads:setDir'),
+  appVersion: () => ipcRenderer.invoke('app:version'),
+  checkUpdate: () => ipcRenderer.invoke('update:check'),
+  installUpdate: () => ipcRenderer.invoke('update:install'),
+  createShortcuts: (w) => ipcRenderer.invoke('app:shortcuts', w),
   onEvent: (cb) => {
     const fn = (_e: unknown, ev: LauncherEvent) => cb(ev);
     ipcRenderer.on('launcher:event', fn);

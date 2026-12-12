@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { ImportResult, Settings } from '@shared/types';
 import { api } from './format';
 import { CloudSettings } from './CloudSettings';
+import { UpdateSection } from './UpdateSection';
 
 export function SettingsPage({ onToast, onChanged }: { onToast: (t: string) => void; onChanged: () => void }) {
   const [s, setS] = useState<Settings | null>(null);
@@ -20,6 +21,8 @@ export function SettingsPage({ onToast, onChanged }: { onToast: (t: string) => v
   return (
     <div className="settings">
       <h1>Configurações</h1>
+
+      <UpdateSection onToast={onToast} />
 
       <section>
         <h2>Pastas vigiadas</h2>

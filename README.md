@@ -9,7 +9,17 @@ Launcher de jogos pessoal que junta tudo num lugar só:
 
 Feito para uso próprio, no lugar de Playnite + Ludusavi + rclone + TcNo + Hydra.
 
-## Estado atual (v0.4.0)
+## Estado atual (v0.5.0)
+
+### Torrent, atualização e atalhos (v0.5.0)
+- **Torrent embutido:** aria2c oficial 1.37.0, rodando escondido e controlado por JSON-RPC em 127.0.0.1 com segredo aleatório.
+  - A sessão é salva em `torrents.session`, então os torrents continuam depois de reabrir o launcher.
+  - O `aria2c.exe` não vai para o git: `scripts/baixar-aria2.mjs` baixa da release oficial ao rodar `npm run dist:win`.
+- **Atualização** pela API de releases do GitHub (repositório público):
+  - o portátil baixa o novo `.exe` e um `.cmd` troca o arquivo depois que o launcher fecha;
+  - o instalado roda o `setup.exe` com `/S --force-run`.
+- **Atalhos:** o portátil pergunta na primeira abertura (área de trabalho e Menu Iniciar); também há um botão nas Configurações.
+
 
 ### Loja de repacks (v0.4.0)
 - **Fontes no formato do Hydra** (`{ name, downloads: [{ title, uris, uploadDate, fileSize }] }`).

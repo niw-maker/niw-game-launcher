@@ -3,6 +3,7 @@ import { app, dialog, ipcMain, shell, type BrowserWindow } from 'electron';
 import { join } from 'node:path';
 import type { Db } from './db';
 import { Downloader } from './store/downloader';
+import { Aria2 } from './store/aria2';
 import { StoreSources } from './store/sources';
 import { searchSteamStore } from './metadata/steamStore';
 import { normalizeName } from './library/names';
@@ -10,8 +11,11 @@ import type { StoreGroup, StoreOption } from '@shared/types';
 
 export function setupStore(db: Db, getWin: () => BrowserWindow | null, send: (type: 'downloads-changed' | 'store-changed' | 'toast', message?: string) => void) {
   const sources = new StoreSources(db);
-  const dir = () => db.getSetting<string>('downloadsDir', join(app.getPath('downloads'), 'NiwGameLauncher'));
-  const downloader = new Downloader(db, dir);
+  // NIWGL_DOWNLOADS: pasta de downloads alternativa (testes)
+  const dir = () => process.env.NIWGL_DOWNLOADS || db.getSetting<string>('downloadsDir', join(app.getPath('downloads'), 'NiwGameLauncher'));
+  const aria2Exe = app.isPackaged ? join(process.resourcesPath, 'bin', 'aria2c.exe') : join(app.getAppPath(), 'resources', 'bin', 'aria2c.exe');
+  const aria2 = new Aria2(aria2Exe, join(app.getPath('userData'), 'torrents.session'), dir);
+  const downloader = new Downloader(db, dir, aria2);
 
   let pendingEmit: NodeJS.Timeout | null = null;
   downloader.on('changed', () => {
@@ -71,8 +75,9 @@ export function setupStore(db: Db, getWin: () => BrowserWindow | null, send: (ty
     switch (action) {
       case 'pausar': downloader.pause(id); return { ok: true };
       case 'continuar': downloader.resume(id); return { ok: true };
-      case 'remover': downloader.remove(id, false); return { ok: true };
-      case 'apagar': downloader.remove(id, true); return { ok: true };
+      case 'remover': await downloader.remove(id, false); return { ok: true };
+      case 'apagar':
+        try { await downloader.remove(id, true); return { ok: true }; } catch (e: any) { return { ok: false, message: `Não consegui apagar tudo: ${e?.message ?? e}` }; }
       case 'instalar': return downloader.install(id);
       case 'pasta': {
         const d = downloader.list().find((x) => x.id === id);

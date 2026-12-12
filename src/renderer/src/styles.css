@@ -164,3 +164,4 @@ textarea { font: 12px Consolas, monospace; color: var(--text); background: var(-
 code { background: var(--bg3); padding: 1px 5px; border-radius: 4px; }
 .account-pick { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
 .kv select { min-width: 260px; }
+.notes { white-space: pre-wrap; font: 12px Consolas, monospace; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 10px; max-height: 200px; overflow: auto; width: 100%; margin: 0; }

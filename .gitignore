@@ -9,3 +9,6 @@ test/tmp/
 
 # atalho local para abrir o Claude Code
 abrir claude aqui.bat
+
+# aria2c.exe é baixado por scripts/baixar-aria2.mjs na hora de gerar o pacote
+resources/bin/

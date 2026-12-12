@@ -1,0 +1,90 @@
+// Atualização pelo GitHub (releases do repositório público) e atalhos do .exe portátil.
+import { app, shell } from 'electron';
+import { spawn } from 'node:child_process';
+import { createWriteStream, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import type { UpdateInfo } from '@shared/types';
+import { isNewer } from '@shared/version';
+
+export const REPO = 'niw-maker/niw-game-launcher';
+
+export function portableExe(): string | null { return process.env.PORTABLE_EXECUTABLE_FILE || null; }
+
+export async function checkForUpdate(): Promise<UpdateInfo> {
+  const current = app.getVersion();
+  const r = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, {
+    headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'NiwGameLauncher' },
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!r.ok) throw new Error(r.status === 404 ? 'nenhuma versão publicada encontrada' : `GitHub respondeu HTTP ${r.status}`);
+  const j: any = await r.json();
+  const latest = String(j.tag_name ?? '').replace(/^v/, '');
+  const want = portableExe() ? /portable\.exe$/i : /setup\.exe$/i;
+  const asset = (j.assets ?? []).find((a: any) => want.test(a.name));
+  return {
+    current,
+    latest,
+    available: !!latest && isNewer(latest, current) && !!asset,
+    notes: String(j.body ?? '').slice(0, 4000),
+    assetUrl: asset?.browser_download_url ?? null,
+    assetSize: asset?.size ?? null,
+    portable: !!portableExe(),
+  };
+}
+
+/** Baixa a versão nova e troca o launcher por ela (o app fecha e reabre sozinho). */
+export async function downloadAndInstall(info: UpdateInfo, onProgress: (pct: number) => void): Promise<void> {
+  if (!info.assetUrl) throw new Error('A versão nova não tem o arquivo para este tipo de instalação');
+  const dir = join(tmpdir(), 'niwgl-update');
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, info.portable ? `NiwGameLauncher-${info.latest}-portable.exe` : `NiwGameLauncher-${info.latest}-setup.exe`);
+  const r = await fetch(info.assetUrl, { headers: { 'User-Agent': 'NiwGameLauncher' } });
+  if (!r.ok || !r.body) throw new Error(`Download falhou: HTTP ${r.status}`);
+  const total = Number(r.headers.get('content-length') ?? info.assetSize ?? 0);
+  let done = 0;
+  const src = Readable.fromWeb(r.body as any);
+  src.on('data', (c: Buffer) => { done += c.length; if (total) onProgress(Math.min(100, (done / total) * 100)); });
+  await pipeline(src, createWriteStream(file));
+
+  if (info.portable) {
+    const target = portableExe()!;
+    // um .cmd espera este launcher fechar, troca o .exe e abre a versão nova
+    const script = join(dir, 'trocar.cmd');
+    writeFileSync(script, [
+      '@echo off',
+      'chcp 65001 >nul',
+      `:espera`,
+      `tasklist /FI "PID eq ${process.pid}" | find "${process.pid}" >nul && (timeout /t 1 /nobreak >nul & goto espera)`,
+      `timeout /t 1 /nobreak >nul`,
+      `move /Y "${file}" "${target}" >nul || (timeout /t 2 /nobreak >nul & move /Y "${file}" "${target}" >nul)`,
+      `start "" "${target}"`,
+      `del "%~f0"`,
+    ].join('\r\n'), 'utf8');
+    spawn('cmd.exe', ['/c', script], { detached: true, stdio: 'ignore', windowsHide: true, cwd: dirname(target) }).unref();
+  } else {
+    // instalador NSIS: silencioso, na mesma pasta, e abre o launcher no fim
+    spawn(file, ['/S', '--updated', '--force-run'], { detached: true, stdio: 'ignore' }).unref();
+  }
+  setTimeout(() => app.exit(0), 500);
+}
+
+/** Cria atalhos do launcher (usado pelo .exe portátil). */
+export function createShortcuts(where: { desktop: boolean; startMenu: boolean }): string[] {
+  const target = portableExe() ?? process.execPath;
+  const made: string[] = [];
+  const opts = { target, cwd: dirname(target), description: 'Niw Game Launcher', icon: target, iconIndex: 0, appUserModelId: 'com.niw.gamelauncher' };
+  if (where.desktop) {
+    const p = join(app.getPath('desktop'), 'Niw Game Launcher.lnk');
+    if (shell.writeShortcutLink(p, existsSync(p) ? 'replace' : 'create', opts)) made.push(p);
+  }
+  if (where.startMenu) {
+    const dir = join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs');
+    mkdirSync(dir, { recursive: true });
+    const p = join(dir, 'Niw Game Launcher.lnk');
+    if (shell.writeShortcutLink(p, existsSync(p) ? 'replace' : 'create', opts)) made.push(p);
+  }
+  return made;
+}

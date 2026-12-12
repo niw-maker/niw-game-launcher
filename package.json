@@ -1,7 +1,7 @@
 {
   "name": "niw-game-launcher",
   "productName": "Niw Game Launcher",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "private": true,
   "description": "Launcher de jogos pessoal: biblioteca, contas Steam isoladas, saves na nuvem, horas jogadas e loja de repacks, tudo em um",
   "author": "Lucas",
@@ -13,7 +13,7 @@
     "start": "electron-vite preview",
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "dist:win": "electron-vite build && electron-builder --win"
+    "dist:win": "node scripts/baixar-aria2.mjs && electron-vite build && electron-builder --win"
   },
   "build": {
     "appId": "com.niw.gamelauncher",
@@ -31,6 +31,10 @@
       {
         "from": "resources/scripts",
         "to": "scripts"
+      },
+      {
+        "from": "resources/bin",
+        "to": "bin"
       }
     ],
     "win": {

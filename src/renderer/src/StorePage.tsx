@@ -139,7 +139,7 @@ export function StorePage({ onToast }: { onToast: (t: string) => void }) {
                         <div>{o.title}</div>
                         <div className="muted small">{o.password ? `senha: ${o.password} · ` : ''}{o.source} · {o.fileSize ?? 'tamanho ?'} · {o.uploadDate ? new Date(o.uploadDate).toLocaleDateString('pt-BR') : 'data ?'} · {o.uris.length} {o.uris.length === 1 ? 'link' : 'links'}</div>
                       </div>
-                      <button className="primary" onClick={() => download(o)}>{o.uris.every((u) => u.startsWith('magnet:')) ? 'Abrir torrent' : 'Baixar'}</button>
+                      <button className="primary" onClick={() => download(o)}>Baixar</button>
                     </div>
                   ))}
                 </div>

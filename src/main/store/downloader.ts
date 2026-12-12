@@ -8,6 +8,7 @@ import { Readable } from 'node:stream';
 import { promisify } from 'node:util';
 import type { DownloadItem } from '@shared/types';
 import type { Db } from '../db';
+import type { Aria2 } from './aria2';
 
 const run = promisify(execFile);
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Safari/537.36';
@@ -27,7 +28,7 @@ export function uriRank(u: string): number {
 }
 
 export async function resolveUri(u: string, fetcher: typeof fetch = fetch): Promise<ResolvedUri> {
-  if (/^magnet:/i.test(u)) return { kind: 'externo', url: u, reason: 'magnet: abre no seu programa de torrent' };
+  if (/^magnet:/i.test(u)) return { kind: 'externo', url: u, reason: 'o motor de torrent não está disponível: abre no seu programa de torrent' };
   const pd = u.match(/pixeldrain\.com\/u\/([A-Za-z0-9]+)/i);
   if (pd) return { kind: 'http', url: `https://pixeldrain.com/api/file/${pd[1]}?download`, host: 'pixeldrain' };
   if (/mediafire\.com\/file\//i.test(u)) {
@@ -55,20 +56,77 @@ export function fileNameFrom(contentDisposition: string | null, url: string): st
 
 interface Live { controller: AbortController; speed: number; lastBytes: number; lastTime: number }
 
+export function isTorrentUri(u: string) {
+  return /^magnet:/i.test(u) || /^https?:\/\/[^?#]+\.torrent(\?|#|$)/i.test(u);
+}
+
 export class Downloader extends EventEmitter {
   private live = new Map<number, Live>();
+  /** Velocidade dos torrents (vem do aria2). */
+  private torrentSpeed = new Map<number, number>();
+  private poller: NodeJS.Timeout | null = null;
 
-  constructor(private db: Db, private dir: () => string) {
+  constructor(private db: Db, private dir: () => string, private aria2: Aria2 | null = null) {
     super();
-    // downloads que estavam baixando quando o launcher fechou voltam para a fila
-    db.sql.prepare(`UPDATE downloads SET status = 'na fila' WHERE status = 'baixando'`).run();
+    // downloads HTTP que estavam baixando quando o launcher fechou voltam para a fila
+    // (os torrents continuam pela sessão salva do aria2)
+    db.sql.prepare(`UPDATE downloads SET status = 'na fila' WHERE status = 'baixando' AND COALESCE(kind, 'http') = 'http'`).run();
+    if (this.aria2) this.poller = setInterval(() => void this.pollTorrents(), 1000);
+  }
+
+  torrentsAvailable() { return !!this.aria2?.available(); }
+
+  private async addTorrent(title: string, source: string, uri: string): Promise<number> {
+    const gid = await this.aria2!.addUri(uri);
+    const id = Number(this.db.sql.prepare(`INSERT INTO downloads(title, source, uri, url, status, done, created, kind, gid) VALUES(?, ?, ?, ?, 'baixando', 0, ?, 'torrent', ?)`)
+      .run(title, source, uri, uri, Date.now(), gid).lastInsertRowid);
+    this.emit('changed');
+    return id;
+  }
+
+  /** Atualiza o estado dos torrents a partir do aria2. */
+  private async pollTorrents() {
+    const rows = this.db.sql.prepare(`SELECT * FROM downloads WHERE kind = 'torrent' AND status IN ('baixando', 'na fila')`).all() as any[];
+    if (!rows.length || !this.aria2) return;
+    for (const r of rows) {
+      const id = Number(r.id);
+      try {
+        let st = await this.aria2.status(String(r.gid));
+        // magnet: o primeiro gid só baixa os metadados; o download de verdade vem no followedBy
+        if (st.status === 'complete' && st.followedBy?.length) {
+          this.set(id, { gid: st.followedBy[0] });
+          st = await this.aria2.status(st.followedBy[0]);
+        }
+        const name = st.bittorrent?.info?.name;
+        const folder = name ? join(st.dir, name) : st.files?.[0]?.path ?? null;
+        const total = Number(st.totalLength) || null;
+        const done = Number(st.completedLength) || 0;
+        this.torrentSpeed.set(id, Number(st.downloadSpeed) || 0);
+        if (st.status === 'complete') {
+          this.torrentSpeed.delete(id);
+          this.set(id, { status: 'concluído', done: total ?? done, total, file: folder, extracted_dir: folder && existsSync(folder) && statSync(folder).isDirectory() ? folder : null, finished: Date.now() });
+          this.emit('done', id);
+        } else if (st.status === 'error') {
+          this.set(id, { status: 'erro', error: st.errorMessage || 'erro no torrent' });
+        } else if (st.status === 'paused') {
+          this.set(id, { status: 'pausado', done, total });
+        } else {
+          const label = !name && !total ? 'na fila' : 'baixando';
+          this.db.sql.prepare('UPDATE downloads SET done = ?, total = ?, file = COALESCE(?, file), status = ? WHERE id = ?').run(done, total, folder, label === 'na fila' ? 'baixando' : label, id);
+          this.emit('changed');
+        }
+      } catch (e: any) {
+        if (process.env.NIWGL_DEBUG) console.error('[torrent]', id, e?.message ?? e);
+        if (/not found/i.test(String(e?.message))) this.set(id, { status: 'erro', error: 'o torrent sumiu do motor de download; use Continuar para recomeçar' });
+      }
+    }
   }
 
   list(): DownloadItem[] {
     return (this.db.sql.prepare('SELECT * FROM downloads ORDER BY id DESC').all() as any[]).map((r) => ({
       id: Number(r.id), title: String(r.title), source: String(r.source ?? ''), status: r.status, error: r.error ?? null,
       file: r.file ?? null, total: r.total == null ? null : Number(r.total), done: Number(r.done ?? 0),
-      speed: this.live.get(Number(r.id))?.speed ?? 0, createdAt: Number(r.created), extractedDir: r.extracted_dir ?? null,
+      speed: this.live.get(Number(r.id))?.speed ?? this.torrentSpeed.get(Number(r.id)) ?? 0, createdAt: Number(r.created), extractedDir: r.extracted_dir ?? null,
     }));
   }
 
@@ -84,6 +142,10 @@ export class Downloader extends EventEmitter {
     const sorted = [...uris].sort((a, b) => uriRank(a) - uriRank(b));
     let firstExternal: Extract<ResolvedUri, { kind: 'externo' }> | null = null;
     for (const u of sorted) {
+      if (isTorrentUri(u) && this.torrentsAvailable()) {
+        try { return { id: await this.addTorrent(title, source, u) }; } catch { /* tenta o próximo link */ }
+        continue;
+      }
       try {
         const r = await resolveUri(u);
         if (r.kind === 'http') {
@@ -107,22 +169,40 @@ export class Downloader extends EventEmitter {
   }
 
   pause(id: number) {
-    const st = this.row(id)?.status;
+    const r = this.row(id);
+    const st = r?.status;
     if (st !== 'baixando' && st !== 'na fila') return; // já terminou ou parou
+    if (r.kind === 'torrent') { void this.aria2?.pause(String(r.gid)).catch(() => undefined); this.torrentSpeed.delete(id); }
     this.live.get(id)?.controller.abort();
     this.set(id, { status: 'pausado' });
   }
 
   resume(id: number) {
+    const r = this.row(id);
+    if (r?.kind === 'torrent' && this.aria2) {
+      void (async () => {
+        try {
+          await this.aria2!.unpause(String(r.gid));
+        } catch {
+          // o aria2 não tem mais esse torrent (erro ou removido): começa de novo, aproveitando o que já baixou
+          try { this.set(id, { gid: await this.aria2!.addUri(String(r.uri)) }); } catch (e: any) { this.set(id, { status: 'erro', error: String(e?.message ?? e) }); return; }
+        }
+        this.set(id, { status: 'baixando', error: null });
+      })();
+      return;
+    }
     this.set(id, { status: 'na fila', error: null });
     this.pump();
   }
 
-  remove(id: number, deleteFiles: boolean) {
+  async remove(id: number, deleteFiles: boolean) {
     this.live.get(id)?.controller.abort();
     const r = this.row(id);
+    // torrent: espera o aria2 parar e soltar os arquivos antes de apagar
+    if (r?.kind === 'torrent') { await this.aria2?.remove(String(r.gid)); this.torrentSpeed.delete(id); }
     if (deleteFiles && r?.file) {
-      rmSync(r.file, { force: true });
+      rmSync(r.file, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); // torrent: pasta inteira
+      rmSync(r.file + '.aria2', { force: true });
       rmSync(r.file + '.part', { force: true });
       if (r.extracted_dir) rmSync(r.extracted_dir, { recursive: true, force: true });
     }
@@ -250,7 +330,9 @@ export class Downloader extends EventEmitter {
     return { ok: true, message: 'Instalador aberto. Escolha como pasta de destino uma das suas pastas vigiadas para o jogo aparecer sozinho na biblioteca.' };
   }
 
-  stopAll() {
+  async stopAll() {
+    if (this.poller) clearInterval(this.poller);
     for (const l of this.live.values()) l.controller.abort();
+    await this.aria2?.stop();
   }
 }
