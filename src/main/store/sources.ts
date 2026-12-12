@@ -1,0 +1,163 @@
+// Fontes no formato do Hydra: { name, downloads: [{ title, uris[], uploadDate, fileSize }] }.
+import { cpSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { StoreGroup, StoreSource } from '@shared/types';
+import type { Db } from '../db';
+import { cleanGameName, normalizeName } from '../library/names';
+import { readLevelDb } from './leveldb';
+
+export interface HydraDownload { title: string; uris: string[]; uploadDate?: string; fileSize?: string }
+export interface HydraSource { name: string; downloads: HydraDownload[] }
+
+export function parseHydraSource(text: string): HydraSource {
+  const j = JSON.parse(text);
+  if (!j || typeof j !== 'object' || !Array.isArray(j.downloads)) throw new Error('não está no formato de fonte do Hydra');
+  const downloads = (j.downloads as any[])
+    .filter((d) => d && typeof d.title === 'string' && Array.isArray(d.uris) && d.uris.length)
+    .map((d) => ({ title: d.title, uris: d.uris.filter((u: unknown) => typeof u === 'string'), uploadDate: d.uploadDate, fileSize: d.fileSize }));
+  return { name: typeof j.name === 'string' ? j.name : 'Fonte sem nome', downloads };
+}
+
+/** Chave de agrupamento: o nome do jogo sem versão, edição, "Free Download" etc. */
+export function groupKey(title: string): string {
+  const t = title
+    .replace(/\bfree download\b/gi, ' ')
+    .replace(/\b(update|hotfix|patch)\b.*$/i, ' ')
+    .replace(/\+\s*\d*\s*(dlcs?|bonus(es)?|ost)\b.*$/i, ' ')
+    .replace(/[,–—]\s*.*$/, ' ');
+  return normalizeName(cleanGameName(t));
+}
+
+export function sizeToBytes(s?: string): number | null {
+  if (!s) return null;
+  const m = s.replace(',', '.').match(/([\d.]+)\s*(kb|mb|gb|tb)/i);
+  if (!m) return null;
+  const mult = { kb: 1024, mb: 1024 ** 2, gb: 1024 ** 3, tb: 1024 ** 4 }[m[2].toLowerCase() as 'kb'];
+  return Math.round(parseFloat(m[1]) * mult);
+}
+
+function httpErrorText(status: number): string {
+  if (status === 451) return 'bloqueada na sua região (HTTP 451)';
+  if (status === 404) return 'não existe mais (HTTP 404)';
+  if (status === 403) return 'acesso negado (HTTP 403)';
+  if (status >= 500) return `site fora do ar (HTTP ${status})`;
+  return `HTTP ${status}`;
+}
+
+export class StoreSources {
+  constructor(private db: Db) {}
+
+  list(): StoreSource[] {
+    return (this.db.sql.prepare('SELECT * FROM store_sources ORDER BY name COLLATE NOCASE').all() as any[]).map((r) => ({
+      id: Number(r.id), name: String(r.name), url: String(r.url), enabled: !!r.enabled,
+      lastFetch: r.last_fetch ? Number(r.last_fetch) : null, lastError: r.last_error ?? null, itemCount: Number(r.item_count ?? 0),
+    }));
+  }
+
+  add(url: string, name = ''): number {
+    const u = new URL(url.trim()); // valida
+    const ex = this.db.sql.prepare('SELECT id FROM store_sources WHERE url = ?').get(u.toString()) as any;
+    if (ex) return Number(ex.id);
+    return Number(this.db.sql.prepare('INSERT INTO store_sources(name, url, enabled, item_count) VALUES(?, ?, 1, 0)').run(name || u.hostname, u.toString()).lastInsertRowid);
+  }
+
+  remove(id: number) {
+    this.db.sql.prepare('DELETE FROM store_items WHERE source_id = ?').run(id);
+    this.db.sql.prepare('DELETE FROM store_sources WHERE id = ?').run(id);
+  }
+
+  setEnabled(id: number, enabled: boolean) {
+    this.db.sql.prepare('UPDATE store_sources SET enabled = ? WHERE id = ?').run(enabled ? 1 : 0, id);
+  }
+
+  /** Importa a lista de fontes do Hydra (lê uma cópia do banco dele). */
+  importFromHydra(hydraDbDir = join(process.env.APPDATA ?? '', 'hydralauncher', 'hydra-db')): number {
+    if (!existsSync(hydraDbDir)) throw new Error('Banco do Hydra não encontrado');
+    const tmp = mkdtempSync(join(tmpdir(), 'niwgl-hydra-'));
+    try {
+      cpSync(hydraDbDir, tmp, { recursive: true });
+      let n = 0;
+      for (const [k, v] of readLevelDb(tmp)) {
+        if (!k.startsWith('!downloadSources!')) continue;
+        try {
+          const s = JSON.parse(v.toString('utf8'));
+          if (typeof s.url === 'string' && /^https?:\/\//.test(s.url)) { this.add(s.url, s.name); n++; }
+        } catch { /* valor estranho: ignora */ }
+      }
+      return n;
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+
+  saveItems(id: number, src: HydraSource) {
+    const ins = this.db.sql.prepare('INSERT INTO store_items(source_id, title, grp, uris, upload_date, file_size, size_bytes) VALUES(?, ?, ?, ?, ?, ?, ?)');
+    this.db.sql.exec('BEGIN');
+    try {
+      this.db.sql.prepare('DELETE FROM store_items WHERE source_id = ?').run(id);
+      for (const d of src.downloads) {
+        ins.run(id, d.title, groupKey(d.title), JSON.stringify(d.uris), d.uploadDate ?? null, d.fileSize ?? null, sizeToBytes(d.fileSize));
+      }
+      this.db.sql.prepare('UPDATE store_sources SET item_count = ?, last_fetch = ?, last_error = NULL WHERE id = ?').run(src.downloads.length, Date.now(), id);
+      this.db.sql.exec('COMMIT');
+    } catch (e) {
+      this.db.sql.exec('ROLLBACK');
+      throw e;
+    }
+  }
+
+  async refresh(id: number): Promise<void> {
+    const s = this.db.sql.prepare('SELECT * FROM store_sources WHERE id = ?').get(id) as any;
+    if (!s) return;
+    try {
+      const r = await fetch(s.url, { signal: AbortSignal.timeout(90_000), headers: { 'User-Agent': 'NiwGameLauncher' } });
+      if (!r.ok) throw new Error(httpErrorText(r.status));
+      const src = parseHydraSource(await r.text());
+      if (s.name === new URL(s.url).hostname && src.name) this.db.sql.prepare('UPDATE store_sources SET name = ? WHERE id = ?').run(src.name, id);
+      this.saveItems(id, src);
+    } catch (e: any) {
+      const code = e?.cause?.code;
+      const msg = code === 'ENOTFOUND' ? 'domínio não encontrado (fora do ar ou bloqueado)'
+        : e?.name === 'TimeoutError' ? 'demorou demais para responder'
+        : code ? `não consegui conectar (${code})`
+        : String(e?.message ?? e).replace(/^fetch failed$/, 'não consegui conectar');
+      this.db.sql.prepare('UPDATE store_sources SET last_error = ?, last_fetch = ? WHERE id = ?').run(msg, Date.now(), id);
+    }
+  }
+
+  async refreshAll(onProgress?: () => void) {
+    for (const s of this.list().filter((x) => x.enabled)) {
+      await this.refresh(s.id);
+      onProgress?.();
+    }
+  }
+
+  search(query: string, limit = 40): StoreGroup[] {
+    const words = normalizeName(query).split(' ').filter(Boolean);
+    if (!words.length) return [];
+    // cada palavra tem que começar uma palavra do nome ("hades" não acha "shades")
+    const where = words.map(() => '(i.grp LIKE ? OR i.grp LIKE ?)').join(' AND ');
+    const rows = this.db.sql.prepare(
+      `SELECT i.*, s.name AS source_name FROM store_items i JOIN store_sources s ON s.id = i.source_id
+        WHERE s.enabled = 1 AND ${where} LIMIT 600`,
+    ).all(...words.flatMap((w) => [`${w}%`, `% ${w}%`])) as any[];
+    const groups = new Map<string, StoreGroup>();
+    for (const r of rows) {
+      const g: StoreGroup = groups.get(r.grp) ?? { key: r.grp, name: cleanGameName(String(r.title).replace(/\bfree download\b/gi, '')), options: [] };
+      g.options.push({ id: Number(r.id), title: String(r.title), source: String(r.source_name), uris: JSON.parse(r.uris), uploadDate: r.upload_date ?? null, fileSize: r.file_size ?? null, sizeBytes: r.size_bytes == null ? null : Number(r.size_bytes) });
+      groups.set(r.grp, g);
+    }
+    const q = normalizeName(query);
+    return [...groups.values()]
+      .map((g) => ({ ...g, options: g.options.sort((a, b) => (Date.parse(b.uploadDate ?? '') || 0) - (Date.parse(a.uploadDate ?? '') || 0)) }))
+      // nome exato primeiro, depois os que começam com a busca, depois o resto
+      .sort((a, b) => Number(b.key === q) - Number(a.key === q) || Number(b.key.startsWith(q)) - Number(a.key.startsWith(q)) || a.key.length - b.key.length)
+      .slice(0, limit);
+  }
+
+  itemById(id: number): { title: string; uris: string[]; source: string } | null {
+    const r = this.db.sql.prepare('SELECT i.*, s.name AS source_name FROM store_items i JOIN store_sources s ON s.id = i.source_id WHERE i.id = ?').get(id) as any;
+    return r ? { title: String(r.title), uris: JSON.parse(r.uris), source: String(r.source_name) } : null;
+  }
+}

@@ -13,6 +13,7 @@ import { OwnSteam } from './steam/ownSteam';
 import { AccountLauncher } from './steam/accountLauncher';
 import { SteamService } from './steam/steamService';
 import { setupSaves } from './savesIpc';
+import { setupStore } from './storeIpc';
 
 // NIWGL_DATA: pasta de dados alternativa (testes). NIWGL_SNAPSHOT: pasta onde o modo de teste salva
 // imagens renderizadas da própria página (fora da tela, sem capturar a tela do usuário).
@@ -39,6 +40,7 @@ const tracker = new PlaytimeTracker(db, () => library.watchedFolders());
 const accounts = new AccountLauncher(new OwnSteam(join(DATA, 'steam-contas')), join(DATA, 'sessao-conta.json'), (id) => tracker.runningIds().includes(id));
 const steam = new SteamService(db, library, accounts);
 let savesApi: ReturnType<typeof setupSaves> | null = null;
+let storeApi: ReturnType<typeof setupStore> | null = null;
 const watcher = new ProcessWatcher(join(SCRIPTS, 'process-watch.ps1'), (procs) => {
   tracker.tick(procs);
   accounts.onSnapshot(procs);
@@ -260,6 +262,7 @@ app.whenReady().then(async () => {
   });
   registerIpc();
   savesApi = setupSaves(db, DATA, () => [library.steamPath(), accounts.own.dir].filter((x): x is string => !!x), () => win);
+  storeApi = setupStore(db, () => win, (type, message) => send({ type, message }));
   savesApi.saves.on('toast', (m: string) => send({ type: 'toast', message: m }));
   savesApi.saves.on('changed', (id: number) => send({ type: 'saves-changed', gameId: id }));
   createWindow();
@@ -316,13 +319,15 @@ async function runSnapshots(dir: string) {
     if (kind === 'jogo') { await js(`[...document.querySelectorAll('.card')].find(c => c.title.includes(${JSON.stringify(arg)}))?.click()`); }
     if (kind === 'config') { await js(`[...document.querySelectorAll('.settings-btn')].find(b => b.textContent.includes('Configura'))?.click()`); }
     if (kind === 'botao') { await js(`[...document.querySelectorAll('button')].find(b => b.textContent.includes(${JSON.stringify(arg)}))?.click()`); }
+    if (kind === 'digitar') { await js(`(() => { const i = document.querySelector('input.search'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, ${JSON.stringify('${arg}')}); i.dispatchEvent(new Event('input', { bubbles: true })); })()`.replace('${arg}', arg)); }
+    if (kind === 'abrir') { await js(`document.querySelector('.store-head')?.click()`); }
     if (kind === 'esperar') { await wait(Number(arg) || 0); }
     if (kind === 'rolar') { await js(`document.querySelector('.content').scrollTop = ${Number(arg) || 0}`); }
     await wait(1500);
     await shot(step.replace(/[^a-z0-9]+/gi, '_'));
   }
   const report = { games: db.listGames().length, running: tracker.runningIds(), jogos: db.listGames().filter((g) => g.playtimeSeconds > 0 || db.sessions(g.id).length).map((g) => ({ nome: g.name, exe: g.exePath, segundos: g.playtimeSeconds, recentes: g.recentSeconds, fav: g.favorite, zerado: g.completed, sessoes: db.sessions(g.id) })) };
-  writeFileSync(join(dir, 'relatorio.json'), JSON.stringify(report, null, 2));
+  writeFileSync(join(dir, 'relatorio.json'), JSON.stringify({ ...report, titulo: win!.webContents.getTitle() }, null, 2));
   quitting = true;
   app.quit();
 }
@@ -331,6 +336,7 @@ app.on('window-all-closed', () => { /* continua na bandeja */ });
 
 app.on('before-quit', () => {
   quitting = true;
+  storeApi?.downloader.stopAll();
   watcher.stop();
   library.stopWatching();
   tracker.closeAll();

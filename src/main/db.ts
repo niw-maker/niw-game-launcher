@@ -53,6 +53,22 @@ const MIGRATIONS: string[] = [
    );`,
   `ALTER TABLE games ADD COLUMN steam_account TEXT;`,
   `ALTER TABLE games ADD COLUMN save_paths TEXT;`,
+  // loja: fontes no formato do Hydra, itens e downloads
+  `CREATE TABLE store_sources (
+     id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, url TEXT NOT NULL UNIQUE,
+     enabled INTEGER NOT NULL DEFAULT 1, last_fetch INTEGER, last_error TEXT, item_count INTEGER NOT NULL DEFAULT 0
+   );
+   CREATE TABLE store_items (
+     id INTEGER PRIMARY KEY AUTOINCREMENT, source_id INTEGER NOT NULL, title TEXT NOT NULL, grp TEXT NOT NULL,
+     uris TEXT NOT NULL, upload_date TEXT, file_size TEXT, size_bytes INTEGER
+   );
+   CREATE INDEX store_items_grp ON store_items(grp);
+   CREATE INDEX store_items_source ON store_items(source_id);
+   CREATE TABLE downloads (
+     id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, source TEXT, uri TEXT NOT NULL, url TEXT,
+     file TEXT, total INTEGER, done INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL, error TEXT,
+     created INTEGER NOT NULL, finished INTEGER, extracted_dir TEXT
+   );`,
 ];
 
 export interface ImportedData {

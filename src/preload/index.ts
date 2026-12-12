@@ -38,6 +38,18 @@ const api: Api = {
   disconnectDrive: () => ipcRenderer.invoke('cloud:disconnectDrive'),
   testRemote: (id) => ipcRenderer.invoke('cloud:test', id),
   backupAll: () => ipcRenderer.invoke('saves:backupAll'),
+  storeSources: () => ipcRenderer.invoke('store:sources'),
+  storeAddSource: (url) => ipcRenderer.invoke('store:addSource', url),
+  storeRemoveSource: (id) => ipcRenderer.invoke('store:removeSource', id),
+  storeToggleSource: (id, enabled) => ipcRenderer.invoke('store:toggleSource', id, enabled),
+  storeImportHydra: () => ipcRenderer.invoke('store:importHydra'),
+  storeRefresh: () => ipcRenderer.invoke('store:refresh'),
+  storeSearch: (q) => ipcRenderer.invoke('store:search', q),
+  storeDownload: (id) => ipcRenderer.invoke('store:download', id),
+  downloads: () => ipcRenderer.invoke('downloads:list'),
+  downloadAction: (id, action) => ipcRenderer.invoke('downloads:action', id, action),
+  downloadsDir: () => ipcRenderer.invoke('downloads:dir'),
+  setDownloadsDir: () => ipcRenderer.invoke('downloads:setDir'),
   onEvent: (cb) => {
     const fn = (_e: unknown, ev: LauncherEvent) => cb(ev);
     ipcRenderer.on('launcher:event', fn);

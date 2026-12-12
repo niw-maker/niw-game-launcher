@@ -140,3 +140,25 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent); fon
 textarea { font: 12px Consolas, monospace; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px; width: 100%; resize: none; }
 .steps { margin: 0; padding-left: 20px; line-height: 1.6; font-size: 14px; }
 .steps a, .settings a { color: var(--accent); }
+
+.tabs { display: flex; gap: 4px; }
+.tabs button { background: transparent; border-color: transparent; color: var(--muted); }
+.tabs button.on { background: var(--bg3); border-color: var(--line); color: var(--text); }
+.store-body { padding: 16px 20px 40px; display: flex; flex-direction: column; gap: 8px; }
+.store-group { background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.store-head { display: flex; align-items: center; gap: 14px; padding: 8px 12px; cursor: pointer; }
+.store-head:hover { background: var(--bg3); }
+.store-cover { width: 120px; height: 45px; object-fit: cover; border-radius: 4px; flex-shrink: 0; }
+.empty-cover { display: flex; align-items: center; justify-content: center; background: var(--bg3); color: var(--muted); font-weight: 700; }
+.store-options { border-top: 1px solid var(--line); }
+.store-option { display: flex; align-items: center; gap: 12px; padding: 8px 12px 8px 146px; border-top: 1px solid var(--line); font-size: 13px; }
+.store-option:first-child { border-top: 0; }
+.empty-store { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 20px; background: var(--bg2); border-radius: 8px; }
+.download { display: flex; gap: 14px; align-items: center; background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; }
+.dl-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; max-width: 420px; }
+.bar-track { height: 6px; background: var(--bg); border-radius: 3px; margin: 6px 0; overflow: hidden; }
+.bar-fill { height: 100%; background: var(--accent); transition: width .5s; }
+.bar-fill.err { background: var(--danger); }
+.source-row { display: flex; align-items: center; gap: 12px; background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; }
+.dl-dir { align-items: center; font-size: 13px; }
+code { background: var(--bg3); padding: 1px 5px; border-radius: 4px; }

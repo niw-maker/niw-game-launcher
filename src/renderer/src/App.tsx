@@ -4,6 +4,7 @@ import { api, formatHours, formatLastPlayed, imgUrl } from './format';
 import { GameDetail } from './GameDetail';
 import { SettingsPage } from './SettingsPage';
 import { SteamPage } from './SteamPage';
+import { StorePage } from './StorePage';
 
 type Filter = 'todos' | 'favoritos' | 'zerados' | 'nao-zerados' | 'jogando' | 'steam' | 'repacks' | 'nao-instalados' | 'ocultos';
 type Sort = 'nome' | 'ultimo' | 'horas' | 'adicionado';
@@ -26,7 +27,7 @@ export function App() {
   const [sort, setSort] = useState<Sort>('ultimo');
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<number | null>(null);
-  const [page, setPage] = useState<'biblioteca' | 'config' | 'steam'>('biblioteca');
+  const [page, setPage] = useState<'biblioteca' | 'config' | 'steam' | 'loja'>('biblioteca');
   const [toasts, setToasts] = useState<{ id: number; text: string }[]>([]);
 
   const reload = useCallback(async () => setGames(await api().listGames()), []);
@@ -87,12 +88,15 @@ export function App() {
             {running.map((g) => <div key={g.id} className="np-item" onClick={() => { setPage('biblioteca'); setSelected(g.id); }}>● {g.name}</div>)}
           </div>
         )}
+        <button className={`settings-btn ${page === 'loja' ? 'active' : ''}`} onClick={() => setPage('loja')}>⤓ Loja de repacks</button>
         <button className={`settings-btn ${page === 'steam' ? 'active' : ''}`} onClick={() => setPage('steam')}>◆ Contas Steam</button>
         <button className={`settings-btn ${page === 'config' ? 'active' : ''}`} onClick={() => setPage('config')}>⚙ Configurações</button>
       </aside>
 
       <main className="content">
-        {page === 'steam' ? (
+        {page === 'loja' ? (
+          <StorePage onToast={toast} />
+        ) : page === 'steam' ? (
           <SteamPage onToast={toast} />
         ) : page === 'config' ? (
           <SettingsPage onToast={toast} onChanged={reload} />

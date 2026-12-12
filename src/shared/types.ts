@@ -83,6 +83,46 @@ export interface CloudStatus {
   drive: { clientId: string; hasSecret: boolean; connected: boolean };
 }
 
+export interface StoreSource {
+  id: number;
+  name: string;
+  url: string;
+  enabled: boolean;
+  lastFetch: number | null;
+  lastError: string | null;
+  itemCount: number;
+}
+
+export interface StoreOption {
+  id: number;
+  title: string;
+  source: string;
+  uris: string[];
+  uploadDate: string | null;
+  fileSize: string | null;
+  sizeBytes: number | null;
+}
+
+export interface StoreGroup {
+  key: string;
+  name: string;
+  options: StoreOption[];
+}
+
+export interface DownloadItem {
+  id: number;
+  title: string;
+  source: string;
+  status: 'na fila' | 'baixando' | 'pausado' | 'extraindo' | 'verificando' | 'concluído' | 'erro';
+  error: string | null;
+  file: string | null;
+  total: number | null;
+  done: number;
+  speed: number;
+  createdAt: number;
+  extractedDir: string | null;
+}
+
 export interface Settings {
   watchedFolders: string[];
   steamPath: string | null;
@@ -123,7 +163,7 @@ export interface SteamStatus {
 }
 
 export interface LauncherEvent {
-  type: 'library-changed' | 'game-started' | 'game-stopped' | 'toast' | 'steam-changed' | 'saves-changed';
+  type: 'library-changed' | 'game-started' | 'game-stopped' | 'toast' | 'steam-changed' | 'saves-changed' | 'downloads-changed' | 'store-changed';
   gameId?: number;
   message?: string;
 }
@@ -164,5 +204,17 @@ export interface Api {
   disconnectDrive(): Promise<CloudStatus>;
   testRemote(id: 'niwzinn' | 'gdrive'): Promise<{ ok: boolean; message: string }>;
   backupAll(): Promise<{ done: number; withoutSave: number; errors: number }>;
+  storeSources(): Promise<StoreSource[]>;
+  storeAddSource(url: string): Promise<StoreSource[]>;
+  storeRemoveSource(id: number): Promise<StoreSource[]>;
+  storeToggleSource(id: number, enabled: boolean): Promise<StoreSource[]>;
+  storeImportHydra(): Promise<{ imported: number; sources: StoreSource[] }>;
+  storeRefresh(): Promise<StoreSource[]>;
+  storeSearch(query: string): Promise<StoreGroup[]>;
+  storeDownload(optionId: number): Promise<{ ok: boolean; message?: string; external?: boolean }>;
+  downloads(): Promise<DownloadItem[]>;
+  downloadAction(id: number, action: 'pausar' | 'continuar' | 'remover' | 'apagar' | 'instalar' | 'pasta'): Promise<{ ok: boolean; message?: string }>;
+  downloadsDir(): Promise<string>;
+  setDownloadsDir(): Promise<string>;
   onEvent(cb: (e: LauncherEvent) => void): () => void;
 }

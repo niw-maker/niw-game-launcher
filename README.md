@@ -9,7 +9,20 @@ Launcher de jogos pessoal que junta tudo num lugar só:
 
 Feito para uso próprio, no lugar de Playnite + Ludusavi + rclone + TcNo + Hydra.
 
-## Estado atual (v0.3.0)
+## Estado atual (v0.4.0)
+
+### Loja de repacks (v0.4.0)
+- **Fontes no formato do Hydra** (`{ name, downloads: [{ title, uris, uploadDate, fileSize }] }`).
+  - O launcher não vem com nenhuma fonte.
+  - **Importar do Hydra** lê uma cópia do banco LevelDB do Hydra (`%APPDATA%hydralauncherhydra-db`) com um leitor próprio (Snappy + SSTable + log) e traz as URLs das fontes.
+- As fontes ficam num índice local (SQLite), atualizado uma vez por dia. Cada fonte mostra o motivo quando falha: bloqueada na região (451), não existe mais (404), domínio não encontrado...
+- **Busca** agrupada por jogo (sem versão nem "Free Download"), com capa da Steam e opções por fonte, tamanho e data.
+- **Downloads feitos pelo próprio launcher** (HTTP com retomada, 2 ao mesmo tempo): pixeldrain, MediaFire (o link direto é resolvido a cada tentativa) e links diretos.
+  - Magnets abrem no programa de torrent do Windows.
+  - Os outros sites (1fichier, datanodes...) abrem no navegador.
+- Ao terminar, descompacta .zip/.rar/.7z com o `tar.exe` do Windows.
+- **Instalar:** verifica os arquivos com o Windows Defender (`MpCmdRun`) e abre o `setup.exe`. Instalando numa pasta vigiada, o jogo aparece sozinho na biblioteca.
+
 
 ### Saves na nuvem (v0.3.0)
 - **Motor próprio**, sem Ludusavi nem rclone. O launcher só usa como dados o manifesto aberto do projeto Ludusavi, que diz onde cada jogo guarda o save. Ele é baixado e atualizado uma vez por semana.
@@ -91,4 +104,3 @@ npm run dist:win   # gera dist/*-portable.exe e *-setup.exe
 
 ## Próximas versões
 
-- **v0.4.0:** loja de repacks compatível com as fontes do Hydra, com downloads e instalação.
