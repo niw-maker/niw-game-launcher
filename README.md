@@ -9,7 +9,22 @@ Launcher de jogos pessoal que junta tudo num lugar só:
 
 Feito para uso próprio, no lugar de Playnite + Ludusavi + rclone + TcNo + Hydra.
 
-## Estado atual (v0.1.0)
+## Estado atual (v0.2.0)
+
+### Contas Steam isoladas (v0.2.0)
+- **Steam própria do launcher:** uma cópia do `steam.exe` em `%APPDATA%\NiwGameLauncher\steam-contas`, que baixa o resto sozinha na primeira abertura. Ela fica só com as contas extras, e a Steam principal continua só com a sua conta.
+- **Adicionar conta** (tela Contas Steam): o launcher abre a Steam própria na tela de login. Você entra, marca "Lembrar de mim" e fecha a Steam.
+- **Dono de cada jogo:** vem do `LastOwner` do appmanifest. Também dá para escolher a conta à mão na tela do jogo.
+- **Jogar (offline):**
+  1. o launcher fecha a Steam principal, se estiver aberta, e guarda os valores do registro da Steam;
+  2. marca a conta no `loginusers.vdf` (`WantsOfflineMode=1`, `SkipOfflineModeWarning=1`) e no `AutoLoginUser`;
+  3. roda `steam.exe -silent -applaunch <appid>` da Steam própria;
+  4. quando o jogo fecha (com folga de 20 s), fecha a Steam própria, restaura o registro e reabre a Steam principal, se ela estava aberta.
+- **Abrir online:** o mesmo fluxo com `WantsOfflineMode=0`, para renovar o Denuvo.
+- Se o launcher cair no meio, a restauração do registro é feita na próxima abertura (`sessao-conta.json`).
+- As duas Steams usam as mesmas pastas de biblioteca, então nada é baixado de novo.
+
+### Base (v0.1.0)
 
 - **Biblioteca com escaneamento automático:** cada subpasta de uma pasta vigiada vira um jogo. Uma pasta nova aparece sozinha em até 15 s, com aviso.
   - O executável é escolhido automaticamente: ignora desinstaladores, redistribuíveis e relatórios de erro, e dá preferência ao nome parecido com o do jogo.
@@ -58,6 +73,5 @@ npm run dist:win   # gera dist/*-portable.exe e *-setup.exe
 
 ## Próximas versões
 
-- **v0.2.0:** Steam própria do launcher com as contas extras, troca automática para a conta dona do jogo, modo offline e botão "abrir online" para renovar o Denuvo.
 - **v0.3.0:** saves na nuvem com motor próprio (Google Drive + servidor niwzinn) e backup automático depois de cada sessão.
 - **v0.4.0:** loja de repacks compatível com as fontes do Hydra, com downloads e instalação.

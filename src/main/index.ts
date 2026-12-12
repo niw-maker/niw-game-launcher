@@ -8,8 +8,10 @@ import { Db } from './db';
 import { LibraryService } from './library/service';
 import { PlaytimeTracker, ProcessWatcher } from './watcher/processWatcher';
 import { DEFAULT_PLAYNITE, importPlaynite, importSteamPlaytime } from './import/importers';
-import { launchRaw } from './launch';
 import { searchSteamStore } from './metadata/steamStore';
+import { OwnSteam } from './steam/ownSteam';
+import { AccountLauncher } from './steam/accountLauncher';
+import { SteamService } from './steam/steamService';
 
 // NIWGL_DATA: pasta de dados alternativa (testes). NIWGL_SNAPSHOT: pasta onde o modo de teste salva
 // imagens renderizadas da própria página (fora da tela, sem capturar a tela do usuário).
@@ -33,7 +35,12 @@ const START_HIDDEN = process.argv.includes('--minimizado');
 const db = new Db(join(DATA, 'biblioteca.db'));
 const library = new LibraryService(db, IMAGES);
 const tracker = new PlaytimeTracker(db, () => library.watchedFolders());
-const watcher = new ProcessWatcher(join(SCRIPTS, 'process-watch.ps1'), (procs) => tracker.tick(procs));
+const accounts = new AccountLauncher(new OwnSteam(join(DATA, 'steam-contas')), join(DATA, 'sessao-conta.json'), (id) => tracker.runningIds().includes(id));
+const steam = new SteamService(db, library, accounts);
+const watcher = new ProcessWatcher(join(SCRIPTS, 'process-watch.ps1'), (procs) => {
+  tracker.tick(procs);
+  accounts.onSnapshot(procs);
+});
 
 let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -150,13 +157,42 @@ function registerIpc() {
     const r = await dialog.showOpenDialog(win!, { properties: ['openDirectory'] });
     return r.canceled ? null : r.filePaths[0];
   });
-  ipcMain.handle('games:launch', async (_e, id: number) => {
+  ipcMain.handle('games:launch', async (_e, id: number, opts: { online?: boolean } = {}) => {
     const r = db.rawGame(id);
     if (!r) return { ok: false, message: 'Jogo não encontrado' };
     tracker.launchedByUs.add(id);
-    const res = await launchRaw(r);
+    const res = await steam.launch(r, !!opts.online);
     if (!res.ok) tracker.launchedByUs.delete(id);
+    send({ type: 'steam-changed' });
     return res;
+  });
+  ipcMain.handle('games:setAccount', (_e, id: number, steamId: string | null) => {
+    db.patchRaw(id, { steam_account: steamId });
+    return withRunning(db.getGame(id));
+  });
+  ipcMain.handle('steam:status', () => steam.status());
+  ipcMain.handle('steam:prepare', () => {
+    const main = library.steamPath();
+    if (!main) throw new Error('Steam principal não encontrada');
+    accounts.own.prepare(main);
+    return steam.status();
+  });
+  ipcMain.handle('steam:login', async () => {
+    const main = library.steamPath();
+    if (!main) return { ok: false, message: 'Steam principal não encontrada' };
+    if (!accounts.own.isPrepared()) accounts.own.prepare(main);
+    try {
+      await accounts.openLogin(main);
+      send({ type: 'steam-changed' });
+      return { ok: true };
+    } catch (e: any) {
+      return { ok: false, message: String(e?.message ?? e) };
+    }
+  });
+  ipcMain.handle('steam:remove', (_e, steamId: string) => {
+    if (accounts.active()) throw new Error('Feche a Steam do launcher antes de remover uma conta');
+    accounts.own.removeAccount(steamId);
+    return steam.status();
   });
   ipcMain.handle('games:openFolder', (_e, id: number) => {
     const r = db.rawGame(id);
@@ -217,6 +253,11 @@ app.whenReady().then(async () => {
   library.on('toast', (m: string) => send({ type: 'toast', message: m }));
   tracker.on('started', (id: number) => send({ type: 'game-started', gameId: id }));
   tracker.on('stopped', (id: number) => send({ type: 'game-stopped', gameId: id }));
+  accounts.on('status', (m: string) => send({ type: 'toast', message: m }));
+  accounts.on('finished', (st: { kind: string }) => {
+    send({ type: 'steam-changed' });
+    send({ type: 'toast', message: st.kind === 'login' ? 'Steam do launcher fechada. As contas novas já aparecem em Contas Steam.' : 'Steam do launcher fechada e Steam principal restaurada.' });
+  });
 
   tracker.rebuildIndex();
   watcher.start();
@@ -250,6 +291,7 @@ async function runSnapshots(dir: string) {
     if (kind === 'filtro') { await js(`[...document.querySelectorAll('.sidebar nav button')].find(b => b.textContent.includes(${JSON.stringify(arg)}))?.click()`); }
     if (kind === 'jogo') { await js(`[...document.querySelectorAll('.card')].find(c => c.title.includes(${JSON.stringify(arg)}))?.click()`); }
     if (kind === 'config') { await js(`document.querySelector('.settings-btn')?.click()`); }
+    if (kind === 'botao') { await js(`[...document.querySelectorAll('button')].find(b => b.textContent.includes(${JSON.stringify(arg)}))?.click()`); }
     if (kind === 'esperar') { await wait(Number(arg) || 0); }
     if (kind === 'rolar') { await js(`document.querySelector('.content').scrollTop = ${Number(arg) || 0}`); }
     await wait(1500);

@@ -3,6 +3,7 @@ import type { Game } from '@shared/types';
 import { api, formatHours, formatLastPlayed, imgUrl } from './format';
 import { GameDetail } from './GameDetail';
 import { SettingsPage } from './SettingsPage';
+import { SteamPage } from './SteamPage';
 
 type Filter = 'todos' | 'favoritos' | 'zerados' | 'nao-zerados' | 'jogando' | 'steam' | 'repacks' | 'nao-instalados' | 'ocultos';
 type Sort = 'nome' | 'ultimo' | 'horas' | 'adicionado';
@@ -25,7 +26,7 @@ export function App() {
   const [sort, setSort] = useState<Sort>('ultimo');
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<number | null>(null);
-  const [page, setPage] = useState<'biblioteca' | 'config'>('biblioteca');
+  const [page, setPage] = useState<'biblioteca' | 'config' | 'steam'>('biblioteca');
   const [toasts, setToasts] = useState<{ id: number; text: string }[]>([]);
 
   const reload = useCallback(async () => setGames(await api().listGames()), []);
@@ -86,11 +87,14 @@ export function App() {
             {running.map((g) => <div key={g.id} className="np-item" onClick={() => { setPage('biblioteca'); setSelected(g.id); }}>● {g.name}</div>)}
           </div>
         )}
+        <button className={`settings-btn ${page === 'steam' ? 'active' : ''}`} onClick={() => setPage('steam')}>◆ Contas Steam</button>
         <button className={`settings-btn ${page === 'config' ? 'active' : ''}`} onClick={() => setPage('config')}>⚙ Configurações</button>
       </aside>
 
       <main className="content">
-        {page === 'config' ? (
+        {page === 'steam' ? (
+          <SteamPage onToast={toast} />
+        ) : page === 'config' ? (
           <SettingsPage onToast={toast} onChanged={reload} />
         ) : current ? (
           <GameDetail game={current} onBack={() => setSelected(null)} onChanged={reload} onToast={toast} />
@@ -118,7 +122,7 @@ export function App() {
                     <button className="play-mini" onClick={async (e) => {
                       e.stopPropagation();
                       const r = await api().launchGame(g.id);
-                      if (!r.ok) toast(r.message ?? 'Não consegui abrir');
+                      if (!r.ok || r.message) toast(r.message ?? 'Não consegui abrir');
                     }}>▶</button>
                   </div>
                   <div className="card-name">{g.name}</div>

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { DailyPlaytime, Game, MetadataCandidate, Session } from '@shared/types';
+import type { DailyPlaytime, Game, MetadataCandidate, Session, SteamStatus } from '@shared/types';
 import { api, formatHours, formatLastPlayed, imgUrl } from './format';
 
 interface Props {
@@ -14,6 +14,21 @@ export function GameDetail({ game, onBack, onChanged, onToast }: Props) {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [editing, setEditing] = useState(false);
   const [metaOpen, setMetaOpen] = useState(false);
+  const [steam, setSteam] = useState<SteamStatus | null>(null);
+
+  useEffect(() => {
+    if (game.source !== 'steam') return;
+    void api().steamStatus().then(setSteam);
+    return api().onEvent((e) => { if (e.type === 'steam-changed') void api().steamStatus().then(setSteam); });
+  }, [game.source]);
+
+  const accId = game.steamAccount ?? game.steamOwner;
+  const acc = steam?.accounts.find((a) => a.steamId64 === accId);
+  const extraAccount = !!acc && !acc.isMainAccount;
+  const launch = async (online = false) => {
+    const r = await api().launchGame(game.id, { online });
+    if (!r.ok || r.message) onToast(r.message ?? 'Não consegui abrir');
+  };
 
   useEffect(() => {
     void api().daily(game.id, 30).then(setDaily);
@@ -40,10 +55,8 @@ export function GameDetail({ game, onBack, onChanged, onToast }: Props) {
       </div>
 
       <div className="action-bar">
-        <button className="play" disabled={game.running} onClick={async () => {
-          const r = await api().launchGame(game.id);
-          if (!r.ok) onToast(r.message ?? 'Não consegui abrir');
-        }}>{game.running ? '● Jogando' : '▶ Jogar'}</button>
+        <button className="play" disabled={game.running} onClick={() => launch(false)}>{game.running ? '● Jogando' : extraAccount && acc?.inOwnSteam ? '▶ Jogar (offline)' : '▶ Jogar'}</button>
+        {extraAccount && acc?.inOwnSteam && !game.running && <button title="Abre a Steam online nesta conta, por exemplo para renovar o Denuvo" onClick={() => launch(true)}>Abrir online</button>}
         <div className="stat"><span>Tempo de jogo</span><b>{formatHours(game.playtimeSeconds)}</b></div>
         <div className="stat"><span>Últimas 2 semanas</span><b>{formatHours(game.recentSeconds)}</b></div>
         <div className="stat"><span>Última vez</span><b>{formatLastPlayed(game.lastPlayed)}</b></div>
@@ -80,7 +93,19 @@ export function GameDetail({ game, onBack, onChanged, onToast }: Props) {
           <h3>Informações</h3>
           <dl>
             <dt>Origem</dt><dd>{{ steam: 'Steam', pasta: 'Pasta vigiada', manual: 'Adicionado à mão', playnite: 'Importado do Playnite' }[game.source]}</dd>
-            {game.steamOwner && <><dt>Conta Steam</dt><dd>{game.steamOwner}</dd></>}
+            {game.source === 'steam' && steam && (
+              <>
+                <dt>Conta Steam</dt>
+                <dd>
+                  <select value={accId ?? ''} onChange={async (e) => { await api().setGameAccount(game.id, e.target.value || null); onChanged(); }}>
+                    {!accId && <option value="">(desconhecida)</option>}
+                    {steam.accounts.map((a) => <option key={a.steamId64} value={a.steamId64}>{(a.personaName || a.accountName) + (a.isMainAccount ? ' (principal)' : a.inOwnSteam ? '' : ' (falta adicionar)')}</option>)}
+                    {accId && !acc && <option value={accId}>{accId}</option>}
+                  </select>
+                  {extraAccount && !acc?.inOwnSteam && <div className="warn small">Conta ainda não está na Steam do launcher.</div>}
+                </dd>
+              </>
+            )}
             {game.exePath && <><dt>Executável</dt><dd className="path">{game.exePath}</dd></>}
             {game.installDir && <><dt>Pasta</dt><dd className="path">{game.installDir}</dd></>}
             {game.completedAt && <><dt>Zerado em</dt><dd>{new Date(game.completedAt).toLocaleDateString('pt-BR')}</dd></>}

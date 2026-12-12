@@ -51,6 +51,7 @@ const MIGRATIONS: string[] = [
      completed INTEGER NOT NULL DEFAULT 0,
      cover_file TEXT
    );`,
+  `ALTER TABLE games ADD COLUMN steam_account TEXT;`,
 ];
 
 export interface ImportedData {
@@ -115,6 +116,7 @@ export class Db {
       installDir: (r.install_dir as string) ?? null,
       steamAppId: r.steam_appid == null ? null : Number(r.steam_appid),
       steamOwner: (r.steam_owner as string) ?? null,
+      steamAccount: (r.steam_account as string) ?? null,
       favorite: !!r.favorite,
       completed: !!r.completed,
       completedAt: r.completed_at == null ? null : Number(r.completed_at),

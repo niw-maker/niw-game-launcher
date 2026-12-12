@@ -13,6 +13,8 @@ export interface Game {
   steamAppId: number | null;
   /** SteamID64 da conta dona do jogo (campo LastOwner do appmanifest). */
   steamOwner: string | null;
+  /** Conta escolhida à mão (vence o LastOwner). */
+  steamAccount: string | null;
   favorite: boolean;
   completed: boolean;
   completedAt: number | null;
@@ -71,8 +73,30 @@ export interface ImportResult {
   messages: string[];
 }
 
+export interface SteamAccountInfo {
+  steamId64: string;
+  accountName: string;
+  personaName: string;
+  /** Está na Steam do launcher (pode trocar sozinho)? */
+  inOwnSteam: boolean;
+  /** Está na Steam principal? */
+  inMainSteam: boolean;
+  isMainAccount: boolean;
+  games: number;
+}
+
+export interface SteamStatus {
+  mainSteamPath: string | null;
+  mainAccount: string | null;
+  ownDir: string;
+  ownPrepared: boolean;
+  ownBootstrapped: boolean;
+  busy: { kind: 'jogo' | 'login'; gameId: number | null; offline: boolean } | null;
+  accounts: SteamAccountInfo[];
+}
+
 export interface LauncherEvent {
-  type: 'library-changed' | 'game-started' | 'game-stopped' | 'toast';
+  type: 'library-changed' | 'game-started' | 'game-stopped' | 'toast' | 'steam-changed';
   gameId?: number;
   message?: string;
 }
@@ -85,7 +109,12 @@ export interface Api {
   addGameManual(exePath: string): Promise<Game | null>;
   pickExe(): Promise<string | null>;
   pickFolder(): Promise<string | null>;
-  launchGame(id: number): Promise<{ ok: boolean; message?: string }>;
+  launchGame(id: number, opts?: { online?: boolean }): Promise<{ ok: boolean; message?: string }>;
+  setGameAccount(id: number, steamId: string | null): Promise<Game | null>;
+  steamStatus(): Promise<SteamStatus>;
+  prepareOwnSteam(): Promise<SteamStatus>;
+  openSteamLogin(): Promise<{ ok: boolean; message?: string }>;
+  removeSteamAccount(steamId: string): Promise<SteamStatus>;
   openFolder(id: number): Promise<void>;
   sessions(id: number): Promise<Session[]>;
   daily(id: number, days: number): Promise<DailyPlaytime[]>;
