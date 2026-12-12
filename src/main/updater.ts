@@ -53,15 +53,24 @@ export async function downloadAndInstall(info: UpdateInfo, onProgress: (pct: num
     const target = portableExe()!;
     // um .cmd espera este launcher fechar, troca o .exe e abre a versão nova
     const script = join(dir, 'trocar.cmd');
+    // o .exe portátil é um desempacotador (processo pai) que só solta o arquivo depois que o app fecha:
+    // espera os dois processos e tenta mover por até 30 s
     writeFileSync(script, [
       '@echo off',
       'chcp 65001 >nul',
-      `:espera`,
+      ':espera',
       `tasklist /FI "PID eq ${process.pid}" | find "${process.pid}" >nul && (timeout /t 1 /nobreak >nul & goto espera)`,
-      `timeout /t 1 /nobreak >nul`,
-      `move /Y "${file}" "${target}" >nul || (timeout /t 2 /nobreak >nul & move /Y "${file}" "${target}" >nul)`,
+      `tasklist /FI "PID eq ${process.ppid}" | find "${process.ppid}" >nul && (timeout /t 1 /nobreak >nul & goto espera)`,
+      'set /a tentativas=0',
+      ':mover',
+      `move /Y "${file}" "${target}" >nul 2>&1 && goto abrir`,
+      'set /a tentativas+=1',
+      'if %tentativas% GEQ 30 goto abrir',
+      'timeout /t 1 /nobreak >nul',
+      'goto mover',
+      ':abrir',
       `start "" "${target}"`,
-      `del "%~f0"`,
+      'del "%~f0"',
     ].join('\r\n'), 'utf8');
     spawn('cmd.exe', ['/c', script], { detached: true, stdio: 'ignore', windowsHide: true, cwd: dirname(target) }).unref();
   } else {
