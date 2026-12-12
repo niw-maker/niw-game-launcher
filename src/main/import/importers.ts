@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import type { ImportResult } from '@shared/types';
 import type { Db } from '../db';
-import { importedKeyForDir, importedKeyForSteam, type LibraryService } from '../library/service';
+import { importedKeyForDir, importedKeyForPlaynite, importedKeyForSteam, importedKeyForSteamAccount, type LibraryService } from '../library/service';
 import { readAllPlaytime } from '../steam/steamLibrary';
 
 const run = promisify(execFile);
@@ -86,6 +86,7 @@ export async function importPlaynite(db: Db, lib: LibraryService, playniteDir: s
     if (!installDir) { res.skipped++; continue; }
     const key = importedKeyForDir(installDir);
     db.mergeImported({ key, ...data });
+    db.mergeImported({ key: importedKeyForPlaynite(g.id), ...data });
     let row = db.findByPlayniteId(g.id) ?? db.findByInstallDir(installDir);
     if (!row) {
       // a pasta vigiada pode já ter criado o jogo na pasta-mãe (ex.: jogoshydra\Jogo [DODI]\Jogo)
@@ -112,26 +113,23 @@ export async function importPlaynite(db: Db, lib: LibraryService, playniteDir: s
   return res;
 }
 
-/** Horas registradas pela Steam em cada conta que já entrou nesta Steam (a maior entre as contas). */
+/**
+ * Horas registradas pela Steam, guardadas por conta. Na conta das horas só entra a conta principal
+ * (ver LibraryService.recomputeImported): contas compradas trazem as horas do dono anterior.
+ */
 export function importSteamPlaytime(db: Db, lib: LibraryService): ImportResult {
   const res: ImportResult = { added: 0, updated: 0, skipped: 0, messages: [] };
   const steam = lib.steamPath();
   if (!steam) { res.messages.push('Steam não encontrada'); return res; }
   const byAccount = readAllPlaytime(steam);
-  const best = new Map<number, { minutes: number; last: number | null }>();
-  for (const list of byAccount.values()) {
+  for (const [account, list] of byAccount) {
     for (const p of list) {
-      const cur = best.get(p.appId);
-      best.set(p.appId, { minutes: Math.max(cur?.minutes ?? 0, p.minutes), last: Math.max(cur?.last ?? 0, p.lastPlayed ?? 0) || null });
+      db.mergeImported({ key: importedKeyForSteamAccount(account, p.appId), seconds: p.minutes * 60, lastPlayed: p.lastPlayed, favorite: false, completed: false, coverFile: null });
     }
   }
-  for (const [appId, v] of best) {
-    const key = importedKeyForSteam(appId);
-    db.mergeImported({ key, seconds: v.minutes * 60, lastPlayed: v.last, favorite: false, completed: false, coverFile: null });
-    const row = db.findBySteamApp(appId);
-    if (row) { lib.applyImported(Number(row.id), key); res.updated++; }
-  }
-  res.messages.push(`Steam: ${byAccount.size} contas, ${best.size} jogos com horas`);
-  lib.emit('changed');
+  lib.recomputeAll();
+  const main = lib.mainSteamAccount();
+  res.updated = main ? (byAccount.get(main)?.length ?? 0) : 0;
+  res.messages.push(main ? `Steam: horas da conta principal aplicadas` : 'Steam: escolha a conta principal em Contas Steam para usar as horas dela');
   return res;
 }

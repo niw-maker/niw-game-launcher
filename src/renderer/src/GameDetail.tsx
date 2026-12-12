@@ -135,6 +135,7 @@ function EditForm({ game, onSave }: { game: Game; onSave: (p: Partial<Game>) => 
   const [name, setName] = useState(game.name);
   const [exe, setExe] = useState(game.exePath ?? '');
   const [args, setArgs] = useState(game.args ?? '');
+  const [hours, setHours] = useState(game.playtimeManual != null ? String(+(game.playtimeManual / 3600).toFixed(1)).replace('.', ',') : '');
   return (
     <div className="edit-form">
       <label>Nome<input value={name} onChange={(e) => setName(e.target.value)} /></label>
@@ -145,7 +146,13 @@ function EditForm({ game, onSave }: { game: Game; onSave: (p: Partial<Game>) => 
         </div>
       </label>
       <label>Argumentos<input value={args} onChange={(e) => setArgs(e.target.value)} /></label>
-      <button className="primary" onClick={() => onSave({ name, exePath: exe || null, args: args || null })}>Salvar</button>
+      <label>Horas de antes do launcher (vazio = usar as importadas: {formatHours(game.playtimeManual != null ? 0 : game.importedSeconds)})
+        <input value={hours} placeholder="ex.: 20" onChange={(e) => setHours(e.target.value)} />
+      </label>
+      <button className="primary" onClick={() => {
+        const h = parseFloat(hours.replace(',', '.'));
+        onSave({ name, exePath: exe || null, args: args || null, playtimeManual: hours.trim() === '' || isNaN(h) ? null : Math.round(h * 3600) });
+      }}>Salvar</button>
     </div>
   );
 }

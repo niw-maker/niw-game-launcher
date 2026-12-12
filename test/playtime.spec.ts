@@ -113,18 +113,38 @@ describe('sessões e horas', () => {
 
   it('dados importados não contam duas vezes as sessões do vigia', async () => {
     const { db, steamGame } = setup();
-    const { LibraryService, importedKeyForSteam } = await import('../src/main/library/service');
+    const { LibraryService, importedKeyForSteamAccount } = await import('../src/main/library/service');
     const lib = new LibraryService(db, '');
     const now = Date.now();
     db.sql.prepare('INSERT INTO sessions(game_id, start, end, source) VALUES(?, ?, ?, ?)').run(steamGame, now - 3600_000, now, 'vigia');
     // a Steam já soma a hora que o vigia registrou: 10h no total
-    db.mergeImported({ key: importedKeyForSteam(1145360), seconds: 10 * 3600, lastPlayed: now, favorite: true, completed: false, coverFile: null });
-    lib.applyImported(steamGame, importedKeyForSteam(1145360));
+    db.setSetting('mainSteamAccount', '76561198000000001');
+    db.patchRaw(steamGame, { steam_owner: '76561198000000001' });
+    db.mergeImported({ key: importedKeyForSteamAccount('76561198000000001', 1145360), seconds: 10 * 3600, lastPlayed: now, favorite: false, completed: false, coverFile: null });
+    lib.recomputeImported(steamGame);
     const g = db.getGame(steamGame)!;
     expect(g.playtimeSeconds).toBe(10 * 3600);
-    expect(g.favorite).toBe(true);
-    // importar de novo não muda nada
-    lib.applyImported(steamGame, importedKeyForSteam(1145360));
+    // recalcular de novo não muda nada
+    lib.recomputeImported(steamGame);
     expect(db.getGame(steamGame)!.playtimeSeconds).toBe(10 * 3600);
+  });
+
+  it('conta comprada: ignora as horas da Steam e usa as do Playnite; ajuste manual vence', async () => {
+    const { db, steamGame } = setup();
+    const { LibraryService, importedKeyForSteam, importedKeyForSteamAccount } = await import('../src/main/library/service');
+    const lib = new LibraryService(db, '');
+    db.setSetting('mainSteamAccount', '76561198000000001');
+    db.patchRaw(steamGame, { steam_owner: '76561198000000999' }); // conta comprada
+    db.mergeImported({ key: importedKeyForSteamAccount('76561198000000999', 1145360), seconds: 105 * 3600, lastPlayed: null, favorite: false, completed: false, coverFile: null });
+    db.mergeImported({ key: importedKeyForSteam(1145360), seconds: 20 * 3600, lastPlayed: null, favorite: false, completed: false, coverFile: null });
+    lib.recomputeImported(steamGame);
+    expect(db.getGame(steamGame)!.playtimeSeconds).toBe(20 * 3600);
+    // se o usuário disser que é a conta principal, as horas da Steam dela passam a valer
+    db.setSetting('mainSteamAccount', '76561198000000999');
+    lib.recomputeImported(steamGame);
+    expect(db.getGame(steamGame)!.playtimeSeconds).toBe(105 * 3600);
+    db.patchRaw(steamGame, { playtime_manual: 22 * 3600 });
+    lib.recomputeImported(steamGame);
+    expect(db.getGame(steamGame)!.playtimeSeconds).toBe(22 * 3600);
   });
 });

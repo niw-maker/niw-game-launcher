@@ -162,3 +162,5 @@ textarea { font: 12px Consolas, monospace; color: var(--text); background: var(-
 .source-row { display: flex; align-items: center; gap: 12px; background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; }
 .dl-dir { align-items: center; font-size: 13px; }
 code { background: var(--bg3); padding: 1px 5px; border-radius: 4px; }
+.account-pick { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.kv select { min-width: 260px; }

@@ -2,10 +2,13 @@
 import { cpSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { StoreGroup, StoreSource } from '@shared/types';
+import type { StoreGroup, StoreOption, StoreSource } from '@shared/types';
 import type { Db } from '../db';
 import { cleanGameName, normalizeName } from '../library/names';
 import { readLevelDb } from './leveldb';
+
+/** API pública que o próprio Hydra usa para buscar as opções de download das fontes. */
+export const HYDRA_API = 'https://hydra-api-us-east-1.losbroxas.org';
 
 export interface HydraDownload { title: string; uris: string[]; uploadDate?: string; fileSize?: string }
 export interface HydraSource { name: string; downloads: HydraDownload[] }
@@ -52,15 +55,76 @@ export class StoreSources {
     return (this.db.sql.prepare('SELECT * FROM store_sources ORDER BY name COLLATE NOCASE').all() as any[]).map((r) => ({
       id: Number(r.id), name: String(r.name), url: String(r.url), enabled: !!r.enabled,
       lastFetch: r.last_fetch ? Number(r.last_fetch) : null, lastError: r.last_error ?? null, itemCount: Number(r.item_count ?? 0),
+      viaHydra: !!r.hydra_id,
     }));
   }
 
-  add(url: string, name = ''): number {
+  add(url: string, name = '', hydraId: string | null = null): number {
     const u = new URL(url.trim()); // valida
-    const ex = this.db.sql.prepare('SELECT id FROM store_sources WHERE url = ?').get(u.toString()) as any;
-    if (ex) return Number(ex.id);
-    return Number(this.db.sql.prepare('INSERT INTO store_sources(name, url, enabled, item_count) VALUES(?, ?, 1, 0)').run(name || u.hostname, u.toString()).lastInsertRowid);
+    const ex = this.db.sql.prepare('SELECT id FROM store_sources WHERE url = ? OR (hydra_id IS NOT NULL AND hydra_id = ?)').get(u.toString(), hydraId) as any;
+    if (ex) {
+      if (hydraId) this.db.sql.prepare('UPDATE store_sources SET hydra_id = ? WHERE id = ?').run(hydraId, Number(ex.id));
+      return Number(ex.id);
+    }
+    return Number(this.db.sql.prepare('INSERT INTO store_sources(name, url, enabled, item_count, hydra_id) VALUES(?, ?, 1, 0, ?)').run(name || u.hostname, u.toString(), hydraId).lastInsertRowid);
   }
+
+  hydraIds(): string[] {
+    return (this.db.sql.prepare('SELECT hydra_id FROM store_sources WHERE enabled = 1 AND hydra_id IS NOT NULL').all() as any[]).map((r) => String(r.hydra_id));
+  }
+
+  /** Status e contagem das fontes do Hydra, pela API dele (as URLs das fontes mudam de endereço). */
+  async syncHydra(): Promise<void> {
+    const rows = this.db.sql.prepare('SELECT id, hydra_id FROM store_sources WHERE hydra_id IS NOT NULL').all() as any[];
+    if (!rows.length) return;
+    // índice local antigo dessas fontes (da v0.4.0) não é mais usado: as opções vêm da API
+    this.db.sql.prepare('DELETE FROM store_items WHERE source_id IN (SELECT id FROM store_sources WHERE hydra_id IS NOT NULL)').run();
+    try {
+      const r = await fetch(`${this.hydraApi()}/download-sources/sync`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids: rows.map((x) => x.hydra_id) }),
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (!r.ok) throw new Error(httpErrorText(r.status));
+      const list = (await r.json()) as { id: string; name: string; url: string; downloadCount: number; status: string }[];
+      for (const row of rows) {
+        const s = list.find((x) => x.id === row.hydra_id);
+        if (!s) {
+          this.db.sql.prepare('UPDATE store_sources SET last_error = ?, last_fetch = ? WHERE id = ?').run('a API do Hydra não conhece mais esta fonte', Date.now(), row.id);
+          continue;
+        }
+        const err = s.status === 'MATCHED' ? null : s.status === 'DEAD' ? 'fonte desativada no próprio Hydra (morta)' : `status no Hydra: ${s.status}`;
+        this.db.sql.prepare('UPDATE store_sources SET name = ?, url = ?, item_count = ?, last_error = ?, last_fetch = ? WHERE id = ?')
+          .run(s.name, s.url, s.downloadCount ?? 0, err, Date.now(), row.id);
+      }
+    } catch (e: any) {
+      const msg = `API do Hydra fora do ar: ${e?.message ?? e}`;
+      this.db.sql.prepare('UPDATE store_sources SET last_error = ?, last_fetch = ? WHERE hydra_id IS NOT NULL').run(msg, Date.now());
+    }
+  }
+
+  /** Opções de download de um jogo da Steam nas fontes do Hydra (o mesmo pedido que o Hydra faz). */
+  async hydraOptions(appId: number): Promise<StoreOption[]> {
+    const ids = this.hydraIds();
+    if (!ids.length) return [];
+    const p = new URLSearchParams({ take: '100', skip: '0' });
+    for (const id of ids) p.append('downloadSourceIds[]', id);
+    const r = await fetch(`${this.hydraApi()}/games/steam/${appId}/download-sources?${p}`, { signal: AbortSignal.timeout(30_000) });
+    if (!r.ok) throw new Error(`API do Hydra: ${httpErrorText(r.status)}`);
+    const list = (await r.json()) as any[];
+    return list.map((o) => {
+      const uris: string[] = Array.isArray(o.uris) && o.uris.length ? o.uris
+        : Array.isArray(o.uriGroups) ? o.uriGroups.flatMap((g: any) => (Array.isArray(g) ? g : Array.isArray(g?.uris) ? g.uris : [])).filter((u: unknown) => typeof u === 'string') : [];
+      return {
+        id: `h:${o.id}`, title: String(o.title), source: String(o.downloadSourceName ?? 'Hydra'), uris,
+        uploadDate: o.uploadDate ?? null, fileSize: o.fileSize ?? null, sizeBytes: sizeToBytes(o.fileSize),
+        password: o.filePassword ?? null,
+      };
+    }).filter((o) => o.uris.length);
+  }
+
+  hydraApi(): string { return this.db.getSetting<string>('hydraApi', HYDRA_API); }
 
   remove(id: number) {
     this.db.sql.prepare('DELETE FROM store_items WHERE source_id = ?').run(id);
@@ -82,7 +146,7 @@ export class StoreSources {
         if (!k.startsWith('!downloadSources!')) continue;
         try {
           const s = JSON.parse(v.toString('utf8'));
-          if (typeof s.url === 'string' && /^https?:\/\//.test(s.url)) { this.add(s.url, s.name); n++; }
+          if (typeof s.url === 'string' && /^https?:\/\//.test(s.url)) { this.add(s.url, s.name, typeof s.id === 'string' ? s.id : k.split('!')[2] || null); n++; }
         } catch { /* valor estranho: ignora */ }
       }
       return n;
@@ -110,6 +174,8 @@ export class StoreSources {
   async refresh(id: number): Promise<void> {
     const s = this.db.sql.prepare('SELECT * FROM store_sources WHERE id = ?').get(id) as any;
     if (!s) return;
+    // fontes do Hydra são consultadas pela API dele, jogo a jogo (ver hydraOptions)
+    if (s.hydra_id) return;
     try {
       const r = await fetch(s.url, { signal: AbortSignal.timeout(90_000), headers: { 'User-Agent': 'NiwGameLauncher' } });
       if (!r.ok) throw new Error(httpErrorText(r.status));
@@ -127,7 +193,9 @@ export class StoreSources {
   }
 
   async refreshAll(onProgress?: () => void) {
-    for (const s of this.list().filter((x) => x.enabled)) {
+    await this.syncHydra();
+    onProgress?.();
+    for (const s of this.list().filter((x) => x.enabled && !x.viaHydra)) {
       await this.refresh(s.id);
       onProgress?.();
     }
@@ -145,7 +213,7 @@ export class StoreSources {
     const groups = new Map<string, StoreGroup>();
     for (const r of rows) {
       const g: StoreGroup = groups.get(r.grp) ?? { key: r.grp, name: cleanGameName(String(r.title).replace(/\bfree download\b/gi, '')), options: [] };
-      g.options.push({ id: Number(r.id), title: String(r.title), source: String(r.source_name), uris: JSON.parse(r.uris), uploadDate: r.upload_date ?? null, fileSize: r.file_size ?? null, sizeBytes: r.size_bytes == null ? null : Number(r.size_bytes) });
+      g.options.push({ id: `l:${r.id}`, title: String(r.title), source: String(r.source_name), uris: JSON.parse(r.uris), uploadDate: r.upload_date ?? null, fileSize: r.file_size ?? null, sizeBytes: r.size_bytes == null ? null : Number(r.size_bytes) });
       groups.set(r.grp, g);
     }
     const q = normalizeName(query);

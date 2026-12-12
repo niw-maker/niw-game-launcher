@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { DownloadItem, StoreGroup, StoreSource } from '@shared/types';
+import type { DownloadItem, StoreGroup, StoreOption, StoreSource } from '@shared/types';
 import { api } from './format';
 
 type Tab = 'buscar' | 'downloads' | 'fontes';
@@ -44,6 +44,8 @@ export function StorePage({ onToast }: { onToast: (t: string) => void }) {
   const [query, setQuery] = useState('');
   const [groups, setGroups] = useState<StoreGroup[]>([]);
   const [open, setOpen] = useState<string | null>(null);
+  // opções das fontes do Hydra carregadas por appid (undefined = ainda não pediu)
+  const [hydra, setHydra] = useState<Record<number, { loading: boolean; options: StoreOption[]; error?: string }>>({});
   const [sources, setSources] = useState<StoreSource[]>([]);
   const [downloads, setDownloads] = useState<DownloadItem[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
@@ -67,14 +69,24 @@ export function StorePage({ onToast }: { onToast: (t: string) => void }) {
   useEffect(() => {
     window.clearTimeout(timer.current);
     if (query.trim().length < 2) { setGroups([]); return; }
-    timer.current = window.setTimeout(async () => setGroups(await api().storeSearch(query)), 250);
+    timer.current = window.setTimeout(async () => setGroups(await api().storeSearch(query)), 450);
   }, [query]);
 
   const totalItems = sources.filter((s) => s.enabled).reduce((a, s) => a + s.itemCount, 0);
   const active = downloads.filter((d) => ['baixando', 'na fila', 'extraindo', 'verificando'].includes(d.status)).length;
 
-  const download = async (id: number) => {
-    const r = await api().storeDownload(id);
+  const toggle = async (g: StoreGroup) => {
+    const next = open === g.key ? null : g.key;
+    setOpen(next);
+    if (!next || !g.appId || hydra[g.appId]) return;
+    const appId = g.appId;
+    setHydra((h) => ({ ...h, [appId]: { loading: true, options: [] } }));
+    const r = await api().storeOptions(appId);
+    setHydra((h) => ({ ...h, [appId]: { loading: false, options: r.options, error: r.error } }));
+  };
+
+  const download = async (o: StoreOption) => {
+    const r = await api().storeDownload({ title: o.title, source: o.source, uris: o.uris });
     onToast(r.message ?? (r.ok ? 'Ok' : 'Falhou'));
     if (r.ok && !r.external) setTab('downloads');
   };
@@ -101,31 +113,40 @@ export function StorePage({ onToast }: { onToast: (t: string) => void }) {
               }}>{busy === 'hydra' ? 'Importando e baixando as fontes…' : 'Importar as fontes do Hydra'}</button>
             </div>
           )}
-          {groups.map((g) => (
+          {groups.map((g) => {
+            const h = g.appId ? hydra[g.appId] : undefined;
+            const opts = [...(h?.options ?? []), ...g.options];
+            return (
             <div key={g.key} className={`store-group ${open === g.key ? 'open' : ''}`}>
-              <div className="store-head" onClick={() => setOpen(open === g.key ? null : g.key)}>
-                <Cover name={g.name} />
+              <div className="store-head" onClick={() => toggle(g)}>
+                {g.image ? <img className="store-cover" src={g.image} alt="" /> : <Cover name={g.name} />}
                 <div className="grow">
                   <b>{g.name}</b>
-                  <div className="muted small">{g.options.length} {g.options.length === 1 ? 'opção' : 'opções'} · {[...new Set(g.options.map((o) => o.source))].join(', ')}</div>
+                  <div className="muted small">
+                    {h?.loading ? 'procurando nas fontes do Hydra…'
+                      : opts.length ? `${opts.length} ${opts.length === 1 ? 'opção' : 'opções'} · ${[...new Set(opts.map((o) => o.source))].join(', ')}`
+                      : g.appId && !h ? 'clique para ver as opções nas suas fontes' : 'nenhuma opção nas suas fontes'}
+                  </div>
                 </div>
                 <span className="muted">{open === g.key ? '▴' : '▾'}</span>
               </div>
               {open === g.key && (
                 <div className="store-options">
-                  {g.options.map((o) => (
+                  {h?.error && <div className="store-option warn small">{h.error}</div>}
+                  {opts.map((o) => (
                     <div key={o.id} className="store-option">
                       <div className="grow">
                         <div>{o.title}</div>
-                        <div className="muted small">{o.source} · {o.fileSize ?? 'tamanho ?'} · {o.uploadDate ? new Date(o.uploadDate).toLocaleDateString('pt-BR') : 'data ?'} · {o.uris.length} {o.uris.length === 1 ? 'link' : 'links'}</div>
+                        <div className="muted small">{o.password ? `senha: ${o.password} · ` : ''}{o.source} · {o.fileSize ?? 'tamanho ?'} · {o.uploadDate ? new Date(o.uploadDate).toLocaleDateString('pt-BR') : 'data ?'} · {o.uris.length} {o.uris.length === 1 ? 'link' : 'links'}</div>
                       </div>
-                      <button className="primary" onClick={() => download(o.id)}>Baixar</button>
+                      <button className="primary" onClick={() => download(o)}>{o.uris.every((u) => u.startsWith('magnet:')) ? 'Abrir torrent' : 'Baixar'}</button>
                     </div>
                   ))}
                 </div>
               )}
             </div>
-          ))}
+            );
+          })}
           {query.trim().length >= 2 && !groups.length && sources.length > 0 && <div className="empty">Nada encontrado.</div>}
         </div>
       )}
@@ -184,7 +205,7 @@ export function StorePage({ onToast }: { onToast: (t: string) => void }) {
             <div key={s.id} className="source-row">
               <input type="checkbox" checked={s.enabled} onChange={async (e) => setSources(await api().storeToggleSource(s.id, e.target.checked))} />
               <div className="grow">
-                <b>{s.name}</b> <span className="muted small">{s.itemCount.toLocaleString('pt-BR')} itens{s.lastFetch ? ` · atualizada ${new Date(s.lastFetch).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}` : ''}</span>
+                <b>{s.name}</b> <span className="muted small">{s.viaHydra ? 'pela API do Hydra · ' : ''}{s.itemCount.toLocaleString('pt-BR')} itens{s.lastFetch ? ` · atualizada ${new Date(s.lastFetch).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}` : ''}</span>
                 <div className="path muted">{s.url}</div>
                 {s.lastError && <div className="warn small">{s.lastError}</div>}
               </div>

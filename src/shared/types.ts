@@ -15,6 +15,10 @@ export interface Game {
   steamOwner: string | null;
   /** Conta escolhida à mão (vence o LastOwner). */
   steamAccount: string | null;
+  /** Horas de antes do launcher definidas à mão (segundos), ou null para usar as importadas. */
+  playtimeManual: number | null;
+  /** Horas de antes do launcher que estão valendo (segundos). */
+  importedSeconds: number;
   favorite: boolean;
   completed: boolean;
   completedAt: number | null;
@@ -91,22 +95,29 @@ export interface StoreSource {
   lastFetch: number | null;
   lastError: string | null;
   itemCount: number;
+  /** Fonte do Hydra consultada pela API dele (não é baixada inteira). */
+  viaHydra: boolean;
 }
 
 export interface StoreOption {
-  id: number;
+  /** 'l:<id>' para itens do índice local, 'h:<id>' para opções vindas da API do Hydra. */
+  id: string;
   title: string;
   source: string;
   uris: string[];
   uploadDate: string | null;
   fileSize: string | null;
   sizeBytes: number | null;
+  password?: string | null;
 }
 
 export interface StoreGroup {
   key: string;
   name: string;
   options: StoreOption[];
+  /** Jogo da Steam: as opções das fontes do Hydra são carregadas ao abrir. */
+  appId?: number;
+  image?: string | null;
 }
 
 export interface DownloadItem {
@@ -159,6 +170,8 @@ export interface SteamStatus {
   ownPrepared: boolean;
   ownBootstrapped: boolean;
   busy: { kind: 'jogo' | 'login'; gameId: number | null; offline: boolean } | null;
+  /** O usuário já escolheu a conta principal? */
+  mainChosen: boolean;
   accounts: SteamAccountInfo[];
 }
 
@@ -171,7 +184,8 @@ export interface LauncherEvent {
 export interface Api {
   listGames(): Promise<Game[]>;
   getGame(id: number): Promise<Game | null>;
-  updateGame(id: number, patch: Partial<Pick<Game, 'name' | 'exePath' | 'args' | 'workDir' | 'favorite' | 'completed' | 'hidden' | 'trackPlaytime'>>): Promise<Game | null>;
+  updateGame(id: number, patch: Partial<Pick<Game, 'name' | 'exePath' | 'args' | 'workDir' | 'favorite' | 'completed' | 'hidden' | 'trackPlaytime' | 'playtimeManual'>>): Promise<Game | null>;
+  setMainSteamAccount(steamId64: string): Promise<SteamStatus>;
   removeGame(id: number): Promise<void>;
   addGameManual(exePath: string): Promise<Game | null>;
   pickExe(): Promise<string | null>;
@@ -211,7 +225,8 @@ export interface Api {
   storeImportHydra(): Promise<{ imported: number; sources: StoreSource[] }>;
   storeRefresh(): Promise<StoreSource[]>;
   storeSearch(query: string): Promise<StoreGroup[]>;
-  storeDownload(optionId: number): Promise<{ ok: boolean; message?: string; external?: boolean }>;
+  storeOptions(appId: number): Promise<{ options: StoreOption[]; error?: string }>;
+  storeDownload(option: Pick<StoreOption, 'title' | 'source' | 'uris'>): Promise<{ ok: boolean; message?: string; external?: boolean }>;
   downloads(): Promise<DownloadItem[]>;
   downloadAction(id: number, action: 'pausar' | 'continuar' | 'remover' | 'apagar' | 'instalar' | 'pasta'): Promise<{ ok: boolean; message?: string }>;
   downloadsDir(): Promise<string>;

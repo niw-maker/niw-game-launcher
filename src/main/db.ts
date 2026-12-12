@@ -69,6 +69,10 @@ const MIGRATIONS: string[] = [
      file TEXT, total INTEGER, done INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL, error TEXT,
      created INTEGER NOT NULL, finished INTEGER, extracted_dir TEXT
    );`,
+  // horas importadas separadas por origem (reimportadas na abertura), ajuste manual e fontes pela API do Hydra
+  `DELETE FROM imported;
+   ALTER TABLE games ADD COLUMN playtime_manual INTEGER;
+   ALTER TABLE store_sources ADD COLUMN hydra_id TEXT;`,
 ];
 
 export interface ImportedData {
@@ -134,6 +138,8 @@ export class Db {
       steamAppId: r.steam_appid == null ? null : Number(r.steam_appid),
       steamOwner: (r.steam_owner as string) ?? null,
       steamAccount: (r.steam_account as string) ?? null,
+      playtimeManual: r.playtime_manual == null ? null : Number(r.playtime_manual),
+      importedSeconds: Number(r.imported_seconds),
       favorite: !!r.favorite,
       completed: !!r.completed,
       completedAt: r.completed_at == null ? null : Number(r.completed_at),

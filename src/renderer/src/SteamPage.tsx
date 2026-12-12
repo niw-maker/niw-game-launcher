@@ -40,7 +40,13 @@ export function SteamPage({ onToast }: { onToast: (t: string) => void }) {
           Os jogos não são baixados de novo: as duas Steams usam as mesmas pastas.
         </p>
         <div className="kv"><span>Steam principal</span><b>{st.mainSteamPath ?? 'não encontrada'}</b></div>
-        <div className="kv"><span>Conta principal</span><b>{main ? `${main.personaName} (${main.accountName})` : st.mainAccount ?? '—'}</b></div>
+        <div className="kv"><span>Conta principal</span>
+          <select value={main?.steamId64 ?? ''} onChange={async (e) => setSt(await api().setMainSteamAccount(e.target.value))}>
+            {!main && <option value="">(escolha)</option>}
+            {st.accounts.map((a) => <option key={a.steamId64} value={a.steamId64}>{(a.personaName || a.accountName) + ' (' + a.accountName + ')'}</option>)}
+          </select>
+        </div>
+        <p className="muted small">Só as horas da Steam da conta principal contam. Nas outras contas valem as horas do Playnite e o que você jogar pelo launcher.</p>
         <div className="kv"><span>Steam do launcher</span><b>{st.ownPrepared ? (st.ownBootstrapped ? 'pronta' : 'preparada (termina de baixar na primeira abertura)') : 'ainda não preparada'}</b></div>
         {st.busy && <div className="busy">● Em uso agora: {st.busy.kind === 'login' ? 'tela de login' : `jogo ${st.busy.offline ? 'offline' : 'online'}`}</div>}
         <div className="row">

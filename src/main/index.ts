@@ -142,8 +142,10 @@ function registerIpc() {
     if (patch.favorite !== undefined) cols.favorite = patch.favorite ? 1 : 0;
     if (patch.hidden !== undefined) cols.hidden = patch.hidden ? 1 : 0;
     if (patch.trackPlaytime !== undefined) cols.track_playtime = patch.trackPlaytime ? 1 : 0;
+    if (patch.playtimeManual !== undefined) cols.playtime_manual = patch.playtimeManual;
     if (patch.completed !== undefined) { cols.completed = patch.completed ? 1 : 0; cols.completed_at = patch.completed ? Date.now() : null; }
     db.patchRaw(id, cols);
+    if (patch.playtimeManual !== undefined) library.recomputeImported(id);
     if (patch.exePath !== undefined || patch.trackPlaytime !== undefined) tracker.rebuildIndex();
     return withRunning(db.getGame(id));
   });
@@ -187,6 +189,12 @@ function registerIpc() {
     return withRunning(db.getGame(id));
   });
   ipcMain.handle('steam:status', () => steam.status());
+  ipcMain.handle('steam:setMain', (_e, id: string) => {
+    db.setSetting('mainSteamAccount', id);
+    library.recomputeAll();
+    send({ type: 'steam-changed' });
+    return steam.status();
+  });
   ipcMain.handle('steam:prepare', () => {
     const main = library.steamPath();
     if (!main) throw new Error('Steam principal não encontrada');
@@ -249,6 +257,7 @@ async function firstRun() {
   try { await importPlaynite(db, library, DEFAULT_PLAYNITE, join(SCRIPTS, 'playnite-export.ps1')); } catch (e) { console.error('[playnite]', e); }
   importSteamPlaytime(db, library);
   db.setSetting('firstRunDone', true);
+  db.setSetting('importV2', true);
   tracker.rebuildIndex();
   send({ type: 'library-changed' });
 }
@@ -290,6 +299,13 @@ app.whenReady().then(async () => {
   watcher.start();
   library.startWatching();
   await firstRun();
+  // versões antigas somavam as horas de todas as contas: reimporta separando por origem (só leitura)
+  if (!db.getSetting('importV2', false)) {
+    try { await importPlaynite(db, library, getSettings().playnitePath || DEFAULT_PLAYNITE, join(SCRIPTS, 'playnite-export.ps1')); } catch (e) { console.error('[playnite]', e); }
+    importSteamPlaytime(db, library);
+    library.recomputeAll();
+    db.setSetting('importV2', true);
+  }
   library.rescan();
   tracker.rebuildIndex();
   if (SNAPSHOT_DIR) void runSnapshots(SNAPSHOT_DIR);

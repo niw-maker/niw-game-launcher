@@ -4,6 +4,9 @@ import { join } from 'node:path';
 import type { Db } from './db';
 import { Downloader } from './store/downloader';
 import { StoreSources } from './store/sources';
+import { searchSteamStore } from './metadata/steamStore';
+import { normalizeName } from './library/names';
+import type { StoreGroup, StoreOption } from '@shared/types';
 
 export function setupStore(db: Db, getWin: () => BrowserWindow | null, send: (type: 'downloads-changed' | 'store-changed' | 'toast', message?: string) => void) {
   const sources = new StoreSources(db);
@@ -34,10 +37,27 @@ export function setupStore(db: Db, getWin: () => BrowserWindow | null, send: (ty
     return { imported, sources: sources.list() };
   });
   ipcMain.handle('store:refresh', async () => { await sources.refreshAll(() => send('store-changed')); return sources.list(); });
-  ipcMain.handle('store:search', (_e, q: string) => sources.search(q));
-  ipcMain.handle('store:download', async (_e, optionId: number) => {
-    const item = sources.itemById(optionId);
-    if (!item) return { ok: false, message: 'Item não encontrado' };
+  // busca: jogos da Steam (as fontes do Hydra respondem por appid) + itens das fontes baixadas inteiras
+  ipcMain.handle('store:search', async (_e, q: string) => {
+    const local = sources.search(q);
+    let steamGroups: StoreGroup[] = [];
+    if (sources.hydraIds().length) {
+      try {
+        steamGroups = (await searchSteamStore(q)).map((r) => ({ key: normalizeName(r.name), name: r.name, options: [], appId: r.appId, image: r.image }));
+      } catch { /* sem internet: fica só o índice local */ }
+    }
+    const out = [...steamGroups];
+    for (const g of local) {
+      const same = out.find((x) => x.key === g.key);
+      if (same) same.options.push(...g.options); else out.push(g);
+    }
+    return out;
+  });
+  ipcMain.handle('store:options', async (_e, appId: number) => {
+    try { return { options: await sources.hydraOptions(appId) }; } catch (e: any) { return { options: [], error: String(e?.message ?? e) }; }
+  });
+  ipcMain.handle('store:download', async (_e, item: Pick<StoreOption, 'title' | 'source' | 'uris'>) => {
+    if (!item?.uris?.length) return { ok: false, message: 'Esta opção não tem links' };
     const r = await downloader.add(item.title, item.source, item.uris);
     if (r.id) return { ok: true, message: 'Adicionado aos downloads' };
     if (r.external) {
@@ -72,6 +92,10 @@ export function setupStore(db: Db, getWin: () => BrowserWindow | null, send: (ty
   });
 
   downloader.pump();
+  // fontes importadas pela v0.4.0 (sem o id do Hydra): importa de novo para passar a usar a API do Hydra
+  if (sources.list().some((s) => !s.viaHydra) && sources.list().length) {
+    try { sources.importFromHydra(); void sources.refreshAll(() => send('store-changed')); } catch { /* sem Hydra instalado */ }
+  }
   // fontes: atualiza uma vez por dia em segundo plano
   const last = Math.max(0, ...sources.list().map((s) => s.lastFetch ?? 0));
   if (sources.list().length && Date.now() - last > 24 * 3600_000) void sources.refreshAll(() => send('store-changed'));

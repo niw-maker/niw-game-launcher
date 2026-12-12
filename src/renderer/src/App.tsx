@@ -5,6 +5,7 @@ import { GameDetail } from './GameDetail';
 import { SettingsPage } from './SettingsPage';
 import { SteamPage } from './SteamPage';
 import { StorePage } from './StorePage';
+import { MainAccountModal } from './MainAccountModal';
 
 type Filter = 'todos' | 'favoritos' | 'zerados' | 'nao-zerados' | 'jogando' | 'steam' | 'repacks' | 'nao-instalados' | 'ocultos';
 type Sort = 'nome' | 'ultimo' | 'horas' | 'adicionado';
@@ -139,6 +140,7 @@ export function App() {
         )}
       </main>
 
+      <MainAccountModal onDone={reload} />
       <div className="toasts">{toasts.map((t) => <div key={t.id} className="toast">{t.text}</div>)}</div>
     </div>
   );

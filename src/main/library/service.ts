@@ -10,8 +10,12 @@ import { findExeCandidates, isInstallerOnly } from './exe';
 import { detectSteamPath, listSteamApps, steamAppInstallPath } from '../steam/steamLibrary';
 import { downloadImage, findBestMatch, getSteamDetails } from '../metadata/steamStore';
 
-export function importedKeyForDir(dir: string) { return `dir:${dir.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase()}`; }
-export function importedKeyForSteam(appId: number) { return `steam:${appId}`; }
+// Chaves dos dados importados. O Playnite e a Steam ficam separados para que as horas de contas
+// compradas (que vêm com as horas do dono anterior) possam ser ignoradas.
+export function importedKeyForDir(dir: string) { return `playnite:dir:${dir.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase()}`; }
+export function importedKeyForSteam(appId: number) { return `playnite:steam:${appId}`; }
+export function importedKeyForPlaynite(playniteId: string) { return `playnite:pid:${playniteId}`; }
+export function importedKeyForSteamAccount(steamId64: string, appId: number) { return `steamacct:${steamId64}:${appId}`; }
 
 export class LibraryService extends EventEmitter {
   private fsWatcher: FSWatcher | null = null;
@@ -27,18 +31,61 @@ export class LibraryService extends EventEmitter {
     return saved && existsSync(join(saved, 'steam.exe')) ? saved : detectSteamPath();
   }
 
-  /** Aplica horas/favorito/zerado/capa importados ao jogo recém-criado ou já existente. */
+  /** Conta principal da Steam escolhida pelo usuário (só as horas da Steam dela contam). */
+  mainSteamAccount(): string | null { return this.db.getSetting<string | null>('mainSteamAccount', null); }
+
+  /**
+   * Recalcula as horas de antes do launcher:
+   * - ajuste manual, se o usuário definiu;
+   * - senão, o maior entre o Playnite e a Steam, e as horas da Steam só valem para jogos
+   *   da conta principal (conta comprada vem com as horas do dono anterior).
+   */
+  recomputeImported(gameId: number) {
+    const r = this.db.rawGame(gameId);
+    if (!r) return;
+    if (r.playtime_manual != null) {
+      this.db.patchRaw(gameId, { imported_seconds: Number(r.playtime_manual) });
+      return;
+    }
+    let best = 0;
+    let last = 0;
+    const keys: string[] = [];
+    if (r.source === 'steam' && r.steam_appid != null) keys.push(importedKeyForSteam(Number(r.steam_appid)));
+    if (r.playnite_id) keys.push(importedKeyForPlaynite(String(r.playnite_id)));
+    if (r.install_dir) keys.push(importedKeyForDir(String(r.install_dir)));
+    for (const k of keys) {
+      const imp = this.db.getImported(k);
+      if (!imp) continue;
+      best = Math.max(best, imp.seconds);
+      last = Math.max(last, imp.lastPlayed ?? 0);
+    }
+    const main = this.mainSteamAccount();
+    const owner = (r.steam_account ?? r.steam_owner) as string | null;
+    if (r.source === 'steam' && r.steam_appid != null && main && (!owner || owner === main)) {
+      const imp = this.db.getImported(importedKeyForSteamAccount(main, Number(r.steam_appid)));
+      if (imp) {
+        // a Steam já soma as sessões que o vigia registrou: não conta duas vezes
+        const sessionsSec = Math.round(this.db.sessionsTotalMs(gameId) / 1000);
+        best = Math.max(best, imp.seconds - sessionsSec);
+        last = Math.max(last, imp.lastPlayed ?? 0);
+      }
+    }
+    this.db.patchRaw(gameId, { imported_seconds: Math.max(0, best), imported_last_played: last || null });
+  }
+
+  recomputeAll() {
+    for (const r of this.db.rawGames()) this.recomputeImported(Number(r.id));
+    this.emit('changed');
+  }
+
+  /** Aplica favorito/zerado/capa importados e recalcula as horas. */
   applyImported(gameId: number, key: string) {
-    const imp = this.db.getImported(key);
-    if (!imp) return false;
     const raw = this.db.rawGame(gameId);
     if (!raw) return false;
-    // não conta duas vezes o que o vigia já registrou (a Steam soma essas horas também)
-    const sessionsSec = Math.round(this.db.sessionsTotalMs(gameId) / 1000);
-    const cols: Record<string, string | number | null> = {
-      imported_seconds: Math.max(Number(raw.imported_seconds), imp.seconds - sessionsSec, 0),
-      imported_last_played: Math.max(Number(raw.imported_last_played ?? 0), imp.lastPlayed ?? 0) || null,
-    };
+    this.recomputeImported(gameId);
+    const imp = this.db.getImported(key);
+    if (!imp) return false;
+    const cols: Record<string, string | number | null> = {};
     if (imp.favorite) cols.favorite = 1;
     if (imp.completed && !raw.completed) { cols.completed = 1; cols.completed_at = Date.now(); }
     if (imp.coverFile && !raw.cover && existsSync(imp.coverFile)) cols.cover = imp.coverFile;

@@ -26,6 +26,7 @@ export class SteamService {
     const main = this.lib.steamPath();
     const mainUsers = main ? readLoginUsers(main) : [];
     const ownUsers = this.own.accounts();
+    const chosen = this.lib.mainSteamAccount();
     const mainName = this.mainAccountName();
     const ids = new Set([...mainUsers.map((u) => u.steamId64), ...ownUsers.map((u) => u.steamId64)]);
     const counts = new Map<string, number>();
@@ -41,6 +42,7 @@ export class SteamService {
       ownPrepared: this.own.isPrepared(),
       ownBootstrapped: this.own.isBootstrapped(),
       busy: st ? { kind: st.kind, gameId: st.gameId, offline: st.offline } : null,
+      mainChosen: !!chosen,
       accounts: [...ids].map((id) => {
         const o = ownUsers.find((u) => u.steamId64 === id);
         const m = mainUsers.find((u) => u.steamId64 === id);
@@ -51,7 +53,8 @@ export class SteamService {
           personaName: info.personaName,
           inOwnSteam: !!o,
           inMainSteam: !!m,
-          isMainAccount: !!mainName && info.accountName.toLowerCase() === mainName.toLowerCase(),
+          // a escolha do usuário vale; antes de escolher, usa a conta que entra sozinha na Steam principal
+          isMainAccount: chosen ? id === chosen : !!mainName && info.accountName.toLowerCase() === mainName.toLowerCase(),
           games: counts.get(id) ?? 0,
         };
       }).sort((a, b) => Number(b.isMainAccount) - Number(a.isMainAccount) || b.games - a.games),
