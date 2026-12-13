@@ -18,6 +18,8 @@ import { setupStore } from './storeIpc';
 import { initLog, write as logWrite } from './log';
 import { addDefenderExclusions, isCovered, readDefenderExclusions } from './defender';
 import { buildIssueUrl, type FeedbackInput } from './feedback';
+import { NiwInput } from './controller/niwInput';
+import { setExeWrapper } from './launch';
 import { appKey, TagService } from './tags';
 import { AccountGames } from './steam/accountGames';
 import { checkForUpdate, createShortcuts, downloadAndInstall, portableExe } from './updater';
@@ -338,6 +340,23 @@ function registerIpc() {
     return r;
   });
   ipcMain.handle('import:steam', () => importSteamPlaytime(db, library));
+  // Niw Input (controle próprio, sem Steam)
+  const niwInput = new NiwInput(db, app.isPackaged ? join(process.resourcesPath, 'niwinput') : join(app.getAppPath(), 'resources', 'niwinput'), join(DATA, 'logs', 'niwinput'));
+  setExeWrapper((r, exe, args, cwd) => niwInput.wrap(r, exe, args, cwd));
+  ipcMain.handle('niwinput:status', (_e, id: number) => { const r = db.rawGame(id); return r ? niwInput.status(r) : null; });
+  ipcMain.handle('niwinput:setModo', (_e, id: number, modo) => { niwInput.setModo(id, modo); const r = db.rawGame(id); return r ? niwInput.status(r) : null; });
+  ipcMain.handle('niwinput:padrao', () => niwInput.padrao());
+  ipcMain.handle('niwinput:semOverlay', (_e, v?: boolean) => { if (typeof v === 'boolean') niwInput.setSemOverlay(v); return niwInput.semOverlay(); });
+  ipcMain.handle('niwinput:setPadrao', (_e, v) => { niwInput.setPadrao(v); return niwInput.padrao(); });
+  ipcMain.handle('niwinput:teste', (_e, acao: 'iniciar' | 'parar' | 'vibrar') => {
+    try {
+      if (acao === 'iniciar') niwInput.testeIniciar((leitura) => send({ type: 'niwinput-teste', leitura }));
+      else if (acao === 'vibrar') niwInput.testeVibrar();
+      else niwInput.testeParar();
+      return { ok: true };
+    } catch (e: any) { return { ok: false, message: String(e?.message ?? e) }; }
+  });
+  app.on('before-quit', () => niwInput.testeParar());
   ipcMain.handle('feedback:send', async (_e, input: FeedbackInput) => { await shell.openExternal(buildIssueUrl(input, join(DATA, 'logs'))); });
   ipcMain.handle('defender:list', async () => (await defenderCovered()).covered);
   ipcMain.handle('defender:add', async (_e, path: string) => {

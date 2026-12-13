@@ -249,11 +249,34 @@ export interface SteamStatus {
   accounts: SteamAccountInfo[];
 }
 
+// ---- Niw Input (controle) ----
+export type NiwInputModo = 'ligado' | 'desligado';
+/** Para quais jogos o Niw Input liga sozinho. */
+export type NiwInputPadrao = 'repacks' | 'todos' | 'nenhum';
+export interface NiwInputStatus {
+  modo: NiwInputModo | 'padrao';
+  ligado: boolean;
+  disponivel: boolean;
+  motivo?: string;
+  /** O que aconteceu na última vez que o jogo abriu com o Niw Input. */
+  ultima: null | {
+    quando: number; injetado: boolean; xinput: boolean; nativo: boolean; escondido: boolean; wgi: boolean; overlay: boolean;
+    controles: string[]; consultas: number; conectado: number; botoes: boolean; xboxSistema: number; linhas: string[];
+  };
+}
+/** Uma leitura do teste ao vivo: controles PlayStation lidos, controles Xbox reais e as 4 posições da XInput. */
+export interface NiwInputLeitura {
+  ps: number;
+  xbox: number;
+  posicoes: (null | { b: number; lt: number; rt: number; lx: number; ly: number; rx: number; ry: number })[];
+}
+
 export interface LauncherEvent {
-  type: 'library-changed' | 'game-started' | 'game-stopped' | 'toast' | 'steam-changed' | 'saves-changed' | 'downloads-changed' | 'store-changed' | 'update-available' | 'update-progress' | 'ludusavi' | 'deps';
+  type: 'library-changed' | 'game-started' | 'game-stopped' | 'toast' | 'steam-changed' | 'saves-changed' | 'downloads-changed' | 'store-changed' | 'update-available' | 'update-progress' | 'ludusavi' | 'deps' | 'niwinput-teste';
   gameId?: number;
   message?: string;
   progress?: number;
+  leitura?: NiwInputLeitura;
 }
 
 export interface Api {
@@ -320,6 +343,12 @@ export interface Api {
   importLudusavi(): Promise<{ ok: boolean; message?: string }>;
   /** Pastas que o launcher já pôs nas exceções do Windows Defender. */
   defenderList(): Promise<string[]>;
+  niwInputStatus(gameId: number): Promise<NiwInputStatus | null>;
+  niwInputSetModo(gameId: number, modo: NiwInputModo | 'padrao'): Promise<NiwInputStatus | null>;
+  niwInputPadrao(): Promise<NiwInputPadrao>;
+  niwInputSetPadrao(v: NiwInputPadrao): Promise<NiwInputPadrao>;
+  niwInputSemOverlay(v?: boolean): Promise<boolean>;
+  niwInputTeste(acao: 'iniciar' | 'parar' | 'vibrar'): Promise<{ ok: boolean; message?: string }>;
   sendFeedback(input: { kind: 'bug' | 'sugestao'; text: string; includeTech: boolean }): Promise<void>;
   defenderAdd(path: string): Promise<{ ok: boolean; message: string }>;
   ludusaviStatus(): Promise<LudusaviStatus>;

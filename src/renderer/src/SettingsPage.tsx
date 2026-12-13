@@ -4,6 +4,7 @@ import { api } from './format';
 import { CloudSettings } from './CloudSettings';
 import { UpdateSection } from './UpdateSection';
 import { DebridSettings } from './DebridSettings';
+import { NiwInputConfig } from './NiwInputUi';
 import type { SteamStatus } from '@shared/types';
 
 export function SettingsPage({ onToast, onChanged }: { onToast: (t: string) => void; onChanged: () => void }) {
@@ -48,6 +49,8 @@ export function SettingsPage({ onToast, onChanged }: { onToast: (t: string) => v
         <button onClick={async () => { const p = await api().pickFolder(); if (p && !s.watchedFolders.includes(p)) await save({ watchedFolders: [...s.watchedFolders, p] }); }}>+ Adicionar pasta</button>
         <button disabled={!!busy} onClick={() => run('Escanear', () => api().rescan())}>Escanear agora</button>
       </section>
+
+      <NiwInputConfig onToast={onToast} />
 
       <section>
         <h2>Importar</h2>

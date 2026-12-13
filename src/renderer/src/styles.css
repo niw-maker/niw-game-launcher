@@ -391,3 +391,26 @@ button.primary { box-shadow: 0 4px 18px var(--glow); }
 .dl-badge.done { background: rgba(94, 234, 212, .15); color: var(--done); font-weight: 600; }
 .dl-tab-info { font-size: 11px; color: var(--muted); }
 .dl-tab .bar-track { height: 5px; }
+
+/* ---- Niw Input ---- */
+.niw-card { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 10px; background: var(--bg2); border: 1px solid var(--line); }
+.niw-ultima { display: flex; flex-direction: column; gap: 3px; margin-top: 4px; }
+.niw-item { display: flex; gap: 6px; align-items: flex-start; font-size: 12px; color: var(--muted); }
+.niw-item svg { flex: none; margin-top: 2px; }
+.niw-item.ok { color: var(--text); }
+.niw-item.ok svg { color: var(--done); }
+.niw-teste { margin-top: 10px; padding: 12px; border-radius: 12px; background: var(--bg2); border: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; max-width: 620px; }
+.niw-pad { display: flex; flex-direction: column; gap: 14px; padding: 14px; border-radius: 22px; background: linear-gradient(180deg, rgba(244,114,182,.08), rgba(255,255,255,.02)); border: 1px solid var(--line2); }
+.niw-pad-top, .niw-pad-mid { display: flex; align-items: center; gap: 10px; }
+.niw-pad-mid { justify-content: space-between; }
+.niw-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 30px; height: 30px; padding: 0 8px; border-radius: 15px; background: rgba(255,255,255,.05); border: 1px solid var(--line2); color: var(--muted); font-size: 12px; font-family: var(--display); transition: all .06s; }
+.niw-btn.on { background: var(--accent); border-color: var(--accent); color: #1a0a12; box-shadow: 0 0 14px rgba(244,114,182,.6); }
+.niw-trig { position: relative; width: 26px; height: 46px; border-radius: 8px; background: rgba(255,255,255,.05); border: 1px solid var(--line2); overflow: hidden; display: flex; align-items: flex-end; }
+.niw-trig div { width: 100%; background: var(--accent); }
+.niw-trig span { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 10px; color: var(--text); }
+.niw-cross { display: grid; grid-template-columns: repeat(3, 32px); grid-template-rows: repeat(3, 32px); }
+.niw-cross .up { grid-column: 2; grid-row: 1; } .niw-cross .left { grid-column: 1; grid-row: 2; } .niw-cross .right { grid-column: 3; grid-row: 2; } .niw-cross .down { grid-column: 2; grid-row: 3; }
+.niw-cross .niw-btn { min-width: 30px; padding: 0; }
+.niw-stick { position: relative; width: 84px; height: 84px; border-radius: 50%; background: rgba(255,255,255,.04); border: 1px solid var(--line2); }
+.niw-stick.on { border-color: var(--accent); box-shadow: 0 0 12px rgba(244,114,182,.5); }
+.niw-stick .dot { position: absolute; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%; background: var(--accent2); box-shadow: 0 0 10px rgba(249,168,212,.7); }

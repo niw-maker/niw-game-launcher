@@ -1,0 +1,128 @@
+// Niw Input: o "Steam Input" próprio do launcher. Abre o jogo com a DLL do Niw Input dentro (injeção na
+// criação do processo; nenhum arquivo do jogo é alterado) e lê o que aconteceu no registro da sessão.
+// Detalhes da DLL em native/niwinput/.
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import type { NiwInputLeitura, NiwInputModo, NiwInputPadrao, NiwInputStatus } from '@shared/types';
+import type { Db, GameRow } from '../db';
+import { readPe } from './pe';
+
+export interface ExeLaunch { file: string; args: string[]; env: NodeJS.ProcessEnv }
+
+export class NiwInput {
+  private teste: ChildProcessWithoutNullStreams | null = null;
+
+  constructor(private db: Db, private resDir: string, private logDir: string) {}
+
+  padrao(): NiwInputPadrao { return this.db.getSetting<NiwInputPadrao>('niwInputPadrao', 'repacks'); }
+  setPadrao(v: NiwInputPadrao) { this.db.setSetting('niwInputPadrao', v); }
+
+  /** Manter a camada da Steam (overlay/Steam Input) fora dos jogos. Desligado: os convites do online-fix usam o overlay. */
+  semOverlay(): boolean { return this.db.getSetting<boolean>('niwInputSemOverlay', false); }
+  setSemOverlay(v: boolean) { this.db.setSetting('niwInputSemOverlay', v); }
+
+  private modos(): Record<string, NiwInputModo> { return this.db.getSetting<Record<string, NiwInputModo>>('niwInputJogos', {}); }
+
+  setModo(id: number, modo: NiwInputModo | 'padrao') {
+    const m = this.modos();
+    if (modo === 'padrao') delete m[id]; else m[id] = modo;
+    this.db.setSetting('niwInputJogos', m);
+  }
+
+  /** Ligado para este jogo? (escolha do jogo; senão o padrão: repacks = tudo que não é da Steam) */
+  ligado(r: GameRow): boolean {
+    const m = this.modos()[Number(r.id)];
+    if (m) return m === 'ligado';
+    const p = this.padrao();
+    return p === 'todos' || (p === 'repacks' && r.source !== 'steam');
+  }
+
+  private logFile(id: number) { return join(this.logDir, `${id}.log`); }
+
+  /** Como abrir o exe com o Niw Input (null = abrir normal). */
+  wrap(r: GameRow, exe: string, args: string[], cwd: string): ExeLaunch | null {
+    if (!this.ligado(r) || !/\.exe$/i.test(exe)) return null;
+    const pe = readPe(exe);
+    if (!pe || (pe.arch !== 'x64' && pe.arch !== 'x86')) return null;
+    const iniciar = join(this.resDir, pe.arch, 'niwinput-iniciar.exe');
+    if (!existsSync(iniciar)) return null;
+    mkdirSync(this.logDir, { recursive: true });
+    const log = this.logFile(Number(r.id));
+    rmSync(log, { force: true }); // um registro por sessão
+    return {
+      file: iniciar,
+      args: ['--dir', cwd, '--', exe, ...args],
+      env: { ...process.env, NIWINPUT_LOG: log, NIWINPUT_SEM_OVERLAY: this.semOverlay() ? '1' : '0' },
+    };
+  }
+
+  status(r: GameRow): NiwInputStatus {
+    const modo = this.modos()[Number(r.id)] ?? null;
+    const exe = r.exe_path ? String(r.exe_path) : '';
+    let disponivel = true; let motivo: string | undefined;
+    if (r.source === 'steam' && !exe) { disponivel = false; motivo = 'Jogos abertos pela Steam são iniciados por ela; o Niw Input vale para os jogos que o launcher abre (repacks e adicionados).'; }
+    else if (!/\.exe$/i.test(exe)) { disponivel = false; motivo = 'O Niw Input precisa de um .exe (este jogo abre por atalho ou .bat).'; }
+    return { modo: modo ?? 'padrao', ligado: this.ligado(r), disponivel, motivo, ultima: this.ultima(Number(r.id)) };
+  }
+
+  /** Lê o registro da última sessão do jogo. */
+  private ultima(id: number): NiwInputStatus['ultima'] {
+    const f = this.logFile(id);
+    if (!existsSync(f)) return null;
+    const linhas = readFileSync(f, 'utf8').split(/\r?\n/).filter(Boolean);
+    const tem = (re: RegExp) => linhas.some((l) => re.test(l));
+    const controles = [...new Set(linhas.map((l) => l.match(/controle encontrado: (.+?) \(/)?.[1]).filter((x): x is string => !!x))];
+    let consultas = 0, conectado = 0, botoes = false, xboxSistema = 0;
+    for (const l of linhas) {
+      const m = l.match(/consultou os controles (\d+) vezes \((\d+) com controle conectado\)/);
+      if (m) { consultas = Math.max(consultas, Number(m[1])); conectado = Math.max(conectado, Number(m[2])); }
+      if (/botões apertados até agora: sim/.test(l)) botoes = true;
+      const x = l.match(/controles XInput do sistema: (\d+)/);
+      if (x) xboxSistema = Math.max(xboxSistema, Number(x[1]));
+    }
+    return {
+      quando: statSync(f).mtimeMs,
+      injetado: tem(/entrou em/),
+      xinput: tem(/pediu a XInput|carregado em/),
+      nativo: tem(/suporte nativo/),
+      escondido: tem(/original escondido/),
+      wgi: tem(/Windows\.Gaming\.Input bloqueada/),
+      overlay: tem(/camada da Steam/),
+      controles,
+      consultas,
+      conectado,
+      botoes,
+      xboxSistema,
+      linhas: linhas.slice(-40),
+    };
+  }
+
+  // ---- teste do controle ao vivo (Configurações → Controle)
+  testeIniciar(onLeitura: (l: NiwInputLeitura) => void) {
+    this.testeParar();
+    const exe = join(this.resDir, 'niwinput-teste.exe');
+    const dll = join(this.resDir, 'x64', 'niwinput.dll');
+    if (!existsSync(exe) || !existsSync(dll)) throw new Error('Arquivos do Niw Input não encontrados');
+    const p = spawn(exe, [dll, '0'], { windowsHide: true, env: { ...process.env, NIWINPUT_LOG: join(this.logDir, 'teste.log'), NIWINPUT_SEM_OVERLAY: '0' } });
+    let resto = '';
+    p.stdout.on('data', (d: Buffer) => {
+      const partes = (resto + d.toString('utf8')).split('\n');
+      resto = partes.pop() ?? '';
+      const ultima = partes.filter((x) => x.startsWith('{')).pop();
+      if (ultima) { try { onLeitura(JSON.parse(ultima)); } catch { /* linha incompleta */ } }
+    });
+    p.on('exit', () => { if (this.teste === p) this.teste = null; });
+    this.teste = p;
+  }
+
+  testeVibrar() { this.teste?.stdin.write('v\n'); }
+
+  testeParar() {
+    if (!this.teste) return;
+    try { this.teste.stdin.end(); } catch { /* já fechado */ }
+    const p = this.teste;
+    setTimeout(() => { if (!p.killed && p.exitCode === null) p.kill(); }, 1500);
+    this.teste = null;
+  }
+}

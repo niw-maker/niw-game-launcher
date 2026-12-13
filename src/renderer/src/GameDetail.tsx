@@ -3,6 +3,7 @@ import type { DailyPlaytime, Game, MetadataCandidate, Session, SteamStatus } fro
 import { api, formatHours, formatLastPlayed, imgUrl } from './format';
 import { SavesPanel } from './SavesPanel';
 import { TagEditor, useTags } from './tagsUi';
+import { NiwInputJogo } from './NiwInputUi';
 
 interface Props {
   game: Game;
@@ -98,6 +99,8 @@ export function GameDetail({ game, onBack, onChanged, onToast }: Props) {
         <div className="col-side">
           <h3>Tags</h3>
           <GameTags game={game} onChanged={onChanged} />
+          <h3>Controle</h3>
+          <NiwInputJogo game={game} onToast={onToast} />
           <h3>Informações</h3>
           <dl>
             <dt>Origem</dt><dd>{{ steam: 'Steam', pasta: 'Pasta vigiada', manual: 'Adicionado à mão', playnite: 'Importado do Playnite' }[game.source]}</dd>
