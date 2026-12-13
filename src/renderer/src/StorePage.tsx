@@ -156,12 +156,17 @@ export function StorePage({ onToast }: { onToast: (t: string) => void }) {
         <div className="store-body">
           <div className="row dl-dir">
             <span className="muted">Baixar em:</span>
-            <select value={dlDir} onChange={async (e) => setDlDir(e.target.value === '__outra' ? await api().setDownloadsDir() : await api().setDownloadsDirTo(e.target.value))}>
-              {[...new Set([dlDir, ...dirChoices])].map((d) => <option key={d} value={d}>{d}{dirChoices.includes(d) ? ' (pasta da biblioteca)' : ''}</option>)}
-              <option value="__outra">Outra pasta…</option>
+            <select value={dlDir} onChange={async (e) => {
+              if (e.target.value === '__outra') await api().setDownloadsDir(); else await api().setDownloadsDirTo(e.target.value);
+              const c = await api().downloadDirChoices();
+              setDlDir(c.current);
+              setDirChoices(c.folders);
+            }}>
+              {[...new Set([dlDir, ...dirChoices])].map((d) => <option key={d} value={d}>{d}</option>)}
+              <option value="__outra">Outra pasta (passa a detectar repacks também)…</option>
             </select>
           </div>
-          <p className="muted small">Baixando numa pasta da biblioteca, o jogo aparece sozinho na biblioteca quando termina (ou depois de instalar).</p>
+          <p className="muted small">A loja baixa sempre numa das pastas que detectam repacks (Configurações → Pastas vigiadas), então o jogo aparece sozinho na biblioteca quando termina ou depois de instalar.</p>
           {!downloads.length && <div className="empty">Nenhum download.</div>}
           {downloads.map((d) => {
             const pct = d.total ? Math.min(100, (d.done / d.total) * 100) : 0;

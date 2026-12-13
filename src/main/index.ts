@@ -312,7 +312,14 @@ app.whenReady().then(async () => {
   });
   registerIpc();
   savesApi = setupSaves(db, DATA, () => [library.steamPath(), accounts.own.dir].filter((x): x is string => !!x), () => win, app.isPackaged ? join(process.resourcesPath, 'bin') : join(app.getAppPath(), 'resources', 'bin'));
-  storeApi = setupStore(db, () => win, (type, message) => send({ type, message }));
+  storeApi = setupStore(db, () => win, (type, message) => send({ type, message }), (p) => {
+    const w = db.getSetting<string[]>('watchedFolders', []);
+    if (!w.some((x) => x.toLowerCase() === p.toLowerCase())) {
+      db.setSetting('watchedFolders', [...w, p]);
+      library.startWatching();
+      library.rescan();
+    }
+  });
   // download terminado numa pasta vigiada: escaneia para o jogo aparecer na biblioteca
   storeApi.downloader.on('done', () => setTimeout(() => { library.rescan(); tracker.rebuildIndex(); }, 3000));
   savesApi.saves.on('toast', (m: string) => send({ type: 'toast', message: m }));

@@ -11,12 +11,18 @@ import { loadStoreHome } from './store/home';
 import { checkAccount, type DebridId } from './store/debrid';
 import type { StoreGroup, StoreOption } from '@shared/types';
 
-export function setupStore(db: Db, getWin: () => BrowserWindow | null, send: (type: 'downloads-changed' | 'store-changed' | 'toast', message?: string) => void) {
+export function setupStore(db: Db, getWin: () => BrowserWindow | null, send: (type: 'downloads-changed' | 'store-changed' | 'toast', message?: string) => void, addWatchedFolder: (p: string) => void) {
   const sources = new StoreSources(db);
   // a loja baixa direto numa pasta vigiada da biblioteca, para o jogo aparecer sozinho depois de baixado/instalado
   // (NIWGL_DOWNLOADS: pasta alternativa nos testes)
   const watched = () => db.getSetting<string[]>('watchedFolders', []);
-  const dir = () => process.env.NIWGL_DOWNLOADS || db.getSetting<string | null>('downloadsDir', null) || watched()[0] || join(app.getPath('downloads'), 'NiwGameLauncher');
+  // a pasta de download é sempre uma das pastas que detectam repacks: uma escolha antiga fora delas é ignorada
+  const dir = () => {
+    if (process.env.NIWGL_DOWNLOADS) return process.env.NIWGL_DOWNLOADS;
+    const w = watched();
+    const chosen = db.getSetting<string | null>('downloadsDir', null);
+    return w.find((x) => chosen && x.toLowerCase() === chosen.toLowerCase()) ?? w[0] ?? join(app.getPath('downloads'), 'NiwGameLauncher');
+  };
   const aria2Exe = app.isPackaged ? join(process.resourcesPath, 'bin', 'aria2c.exe') : join(app.getAppPath(), 'resources', 'bin', 'aria2c.exe');
   const aria2 = new Aria2(aria2Exe, join(app.getPath('userData'), 'torrents.session'), dir);
   // tokens do Real-Debrid/TorBox guardados criptografados pelo Windows (safeStorage)
@@ -120,7 +126,8 @@ export function setupStore(db: Db, getWin: () => BrowserWindow | null, send: (ty
   ipcMain.handle('downloads:setDir', async () => {
     const w = getWin();
     const r = w ? await dialog.showOpenDialog(w, { properties: ['openDirectory', 'createDirectory'], title: 'Pasta dos downloads' }) : null;
-    if (r && !r.canceled) db.setSetting('downloadsDir', r.filePaths[0]);
+    // outra pasta: ela também passa a detectar repacks, para o jogo baixado aparecer na biblioteca
+    if (r && !r.canceled) { addWatchedFolder(r.filePaths[0]); db.setSetting('downloadsDir', r.filePaths[0]); }
     return dir();
   });
 
