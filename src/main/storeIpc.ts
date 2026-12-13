@@ -1,4 +1,5 @@
 // Loja de repacks (fontes do Hydra) e downloads: canais IPC.
+import { existsSync } from 'node:fs';
 import { app, dialog, ipcMain, safeStorage, shell, type BrowserWindow } from 'electron';
 import { join } from 'node:path';
 import type { Db } from './db';
@@ -57,6 +58,9 @@ export function setupStore(db: Db, getWin: () => BrowserWindow | null, send: (ty
   ipcMain.handle('store:removeSource', (_e, id: number) => { sources.remove(id); return sources.list(); });
   ipcMain.handle('store:toggleSource', (_e, id: number, enabled: boolean) => { sources.setEnabled(id, enabled); return sources.list(); });
   ipcMain.handle('store:importHydra', async () => {
+    if (!existsSync(join(process.env.APPDATA ?? '', 'hydralauncher', 'hydra-db'))) {
+      return { imported: 0, sources: sources.list(), message: 'O Hydra não está instalado neste PC. Adicione as fontes pelo link na aba Fontes (cole o endereço .json da fonte).' };
+    }
     const imported = sources.importFromHydra();
     await sources.refreshAll(() => send('store-changed'));
     return { imported, sources: sources.list() };

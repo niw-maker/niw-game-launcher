@@ -179,7 +179,7 @@ export interface UpdateInfo {
 export interface LudusaviStatus {
   running: boolean;
   progress: { index: number; total: number; game: string; step: string } | null;
-  result: { imported: string[]; already: number; unmatched: string[]; uploadErrors: string[]; items: { backup: string; game: string; status: string; places: string[]; errors: string[] }[] } | null;
+  result: { imported: string[]; already: number; unmatched: string[]; uploadErrors: string[]; items: { backup: string; game: string; status: string; places: string[]; errors: string[] }[]; note?: string } | null;
   error: string | null;
 }
 
@@ -327,7 +327,7 @@ export interface Api {
   storeAddSource(url: string): Promise<StoreSource[]>;
   storeRemoveSource(id: number): Promise<StoreSource[]>;
   storeToggleSource(id: number, enabled: boolean): Promise<StoreSource[]>;
-  storeImportHydra(): Promise<{ imported: number; sources: StoreSource[] }>;
+  storeImportHydra(): Promise<{ imported: number; sources: StoreSource[]; message?: string }>;
   storeRefresh(): Promise<StoreSource[]>;
   storeSearch(query: string): Promise<StoreGroup[]>;
   storeOptions(appId: number): Promise<{ options: StoreOption[]; error?: string }>;

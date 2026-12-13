@@ -106,7 +106,7 @@ export function StorePage({ onToast, onGoDownloads }: { onToast: (t: string) => 
               <p>Nenhuma fonte ainda. A loja usa fontes no formato do Hydra.</p>
               <button className="primary" disabled={!!busy} onClick={async () => {
                 setBusy('hydra');
-                try { const r = await api().storeImportHydra(); setSources(r.sources); onToast(`${r.imported} fontes importadas do Hydra`); } catch (e) { onToast(String(e)); } finally { setBusy(null); }
+                try { const r = await api().storeImportHydra(); setSources(r.sources); onToast(r.message ?? `${r.imported} fontes importadas do Hydra`); } catch (e) { onToast(String(e)); } finally { setBusy(null); }
               }}>{busy === 'hydra' ? 'Importando e baixando as fontes…' : 'Importar as fontes do Hydra'}</button>
             </div>
           )}
@@ -154,7 +154,7 @@ export function StorePage({ onToast, onGoDownloads }: { onToast: (t: string) => 
             }}>Adicionar</button>
             <button disabled={!!busy} onClick={async () => {
               setBusy('hydra');
-              try { const r = await api().storeImportHydra(); setSources(r.sources); onToast(`${r.imported} fontes importadas do Hydra`); } catch (e) { onToast(String(e)); } finally { setBusy(null); }
+              try { const r = await api().storeImportHydra(); setSources(r.sources); onToast(r.message ?? `${r.imported} fontes importadas do Hydra`); } catch (e) { onToast(String(e)); } finally { setBusy(null); }
             }}>{busy === 'hydra' ? 'Importando…' : 'Importar do Hydra'}</button>
             <button disabled={!!busy} onClick={async () => { setBusy('ref'); try { setSources(await api().storeRefresh()); } finally { setBusy(null); } }}>{busy === 'ref' ? 'Atualizando…' : 'Atualizar todas'}</button>
           </div>

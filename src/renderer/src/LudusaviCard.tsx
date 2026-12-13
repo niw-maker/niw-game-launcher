@@ -43,7 +43,9 @@ export function LudusaviCard({ onToast }: { onToast: (t: string) => void }) {
 
       {st?.error && <div className="warn small"><AlertTriangle size={14} /> Não deu certo: {st.error}</div>}
 
-      {r && !st?.running && (
+      {r?.note && !st?.running && <div className="muted small">{r.note}</div>}
+
+      {r && !r.note && !st?.running && (
         <div className="progress-box">
           <div className={allOk ? 'ok-text' : 'warn'}>
             {allOk ? <CheckCircle2 size={15} /> : <AlertTriangle size={15} />}{' '}

@@ -10,7 +10,7 @@ import { FolderRemote, RcloneDriveRemote } from './cloud/simpleRemotes';
 import { Deps } from './deps';
 import { SaveService, type ConflictChoice } from './saves/engine';
 import { ManifestStore } from './saves/manifest';
-import { importLudusavi, ludusaviBackupPath, type LudusaviImportResult } from './saves/ludusavi';
+import { importLudusavi, ludusaviBackupPath, ludusaviCloudPath, type LudusaviImportResult } from './saves/ludusavi';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 
@@ -146,16 +146,22 @@ export function setupSaves(db: Db, dataDir: string, storeRoots: () => string[], 
     if (luduRun) return luduRun;
     ludu = { running: true, progress: null, result: null, error: null };
     luduChanged();
+    let noDrive = false;
     luduRun = (async () => {
       let root = ludusaviBackupPath() ?? join(process.env.USERPROFILE ?? '', 'ludusavi-backup');
       let tmp: string | null = null;
+      const empty = (note: string): LudusaviImportResult => ({ imported: [], already: 0, unmatched: [], uploadErrors: [], items: [], note });
       if (!existsSync(root)) {
-        if (!drive.configured()) throw new Error('A pasta do Ludusavi não está neste PC e o Google Drive não está conectado');
+        // PC sem Ludusavi: não é erro. Sem o Drive, tenta de novo quando ele for conectado.
+        if (!drive.configured()) { noDrive = true; return empty('O Ludusavi não está neste PC. Conecte o Google Drive para buscar os backups dele por lá.'); }
         await deps.ensureRclone();
         ludu.progress = { index: 0, total: 0, game: '', step: 'baixando os backups do Ludusavi do Google Drive' };
         luduChanged();
         tmp = mkdtempSync(join(tmpdir(), 'niwgl-ludusavi-'));
-        await drive.copyDown('ludusavi-backup', tmp);
+        if (!(await drive.copyDown(ludusaviCloudPath(), tmp))) {
+          rmSync(tmp, { recursive: true, force: true });
+          return empty('Nenhum backup do Ludusavi neste PC nem no Google Drive: não há nada para trazer.');
+        }
         root = tmp;
       }
       try {
@@ -164,7 +170,7 @@ export function setupSaves(db: Db, dataDir: string, storeRoots: () => string[], 
         if (tmp) rmSync(tmp, { recursive: true, force: true });
       }
     })();
-    luduRun.then((r) => { ludu = { running: false, progress: null, result: r, error: null }; db.setSetting('ludusaviImportado', true); })
+    luduRun.then((r) => { ludu = { running: false, progress: null, result: r, error: null }; if (!noDrive) db.setSetting('ludusaviImportado', true); })
       .catch((e) => { ludu = { running: false, progress: null, result: null, error: String(e?.message ?? e) }; console.error('[ludusavi]', e); })
       .finally(() => { luduRun = null; luduChanged(); });
     return luduRun;
@@ -173,6 +179,7 @@ export function setupSaves(db: Db, dataDir: string, storeRoots: () => string[], 
   ipcMain.handle('saves:importLudusavi', async () => {
     try {
       const r = await ludusavi();
+      if (r.note) return { ok: true, message: r.note };
       const extra = (r.already ? `, ${r.already} já estavam` : '') + (r.unmatched.length ? `; adicionados como não instalados: ${r.unmatched.join(', ')}` : '');
       return { ok: true, message: `Ludusavi: ${r.imported.length} jogos trazidos${extra}` };
     } catch (e: any) { return { ok: false, message: String(e?.message ?? e) }; }

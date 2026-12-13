@@ -100,6 +100,13 @@ export function listLudusaviBackups(root: string): LudusaviBackup[] {
   return out;
 }
 
+/** Pasta da nuvem do Ludusavi no Drive (cloud.path do config.yaml); padrão ludusavi-backup. */
+export function ludusaviCloudPath(): string {
+  const conf = join(process.env.APPDATA ?? '', 'ludusavi', 'config.yaml');
+  const m = existsSync(conf) ? readFileSync(conf, 'utf8').match(/^cloud:\s*\r?\n(?:\s+.*\r?\n)*?\s+path:\s*(.+)$/m) : null;
+  return m ? unq(m[1]).trim() : 'ludusavi-backup';
+}
+
 /** Pasta de backup configurada no Ludusavi (só lê o config.yaml dele). */
 export function ludusaviBackupPath(): string | null {
   const conf = join(process.env.APPDATA ?? '', 'ludusavi', 'config.yaml');
@@ -129,6 +136,8 @@ export interface LudusaviImportResult {
   uploadErrors: string[];
   /** Resumo por jogo: onde a versão ficou guardada. */
   items: LudusaviItem[];
+  /** Quando não havia nada para trazer (ex.: PC sem Ludusavi), o porquê. */
+  note?: string;
 }
 
 export interface LudusaviItem { backup: string; game: string; status: 'nova' | 'já estava'; places: string[]; errors: string[] }

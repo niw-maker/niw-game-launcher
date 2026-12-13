@@ -1,4 +1,5 @@
 // Processo principal: janela, bandeja, vigia de processos e IPC.
+import { homedir } from 'node:os';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, protocol, shell, Tray } from 'electron';
 import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -367,7 +368,7 @@ function registerIpc() {
 async function firstRun() {
   if (db.getSetting('firstRunDone', false)) return;
   // a pasta de repacks antiga (launcher anterior) vale se existir; senão entra a padrão em Documentos
-  const old = join(app.getPath('documents'), 'meu launcher jogos', 'jogoshydra');
+  const old = join(documentsDir(), 'meu launcher jogos', 'jogoshydra');
   if (existsSync(old)) db.setSetting('watchedFolders', [old]);
   ensureRepacksFolder();
   library.rescan();
@@ -454,10 +455,15 @@ app.whenReady().then(async () => {
 });
 
 /** Primeira abertura do .exe portátil: oferece atalhos na área de trabalho e no Menu Iniciar. */
+/** Pasta Documentos; se o Windows não informar (OneDrive, perfil incomum), usa a do perfil. */
+function documentsDir() {
+  try { return app.getPath('documents'); } catch { return join(homedir(), 'Documents'); }
+}
+
 /** Pasta padrão de repacks: Documentos\NiwGameLauncher\Repacks (detecção de jogos + downloads da loja). */
 function ensureRepacksFolder() {
   if (db.getSetting<string[]>('watchedFolders', []).length) return;
-  const dir = join(app.getPath('documents'), 'NiwGameLauncher', 'Repacks');
+  const dir = join(documentsDir(), 'NiwGameLauncher', 'Repacks');
   mkdirSync(dir, { recursive: true });
   db.setSetting('watchedFolders', [dir]);
   library.startWatching();
