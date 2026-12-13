@@ -25,7 +25,7 @@ export function SteamPage({ games, onToast, onOpenGame }: { games: Game[]; onToa
 
   if (!st) return null;
   const main = st.accounts.find((a) => a.isMainAccount);
-  const extraIds = st.accounts.filter((a) => !a.isMainAccount).map((a) => a.steamId64);
+  const extraIds = st.accounts.filter((a) => a.inLauncher).map((a) => a.steamId64);
   const owned = (g: Game) => {
     if (g.source !== 'steam') return false;
     const owner = g.steamAccount ?? g.steamOwner;
@@ -152,8 +152,8 @@ function AccountsPanel({ st, info, onToast, onReload, setSt }: {
   onToast: (t: string) => void; onReload: () => void; setSt: (s: SteamStatus) => void;
 }) {
   const [busy, setBusy] = useState<string | null>(null);
-  const own = st.accounts.filter((a) => a.inOwnSteam);
-  const pending = st.accounts.filter((a) => !a.inOwnSteam && !a.isMainAccount);
+  // contas do launcher: logadas na Steam do launcher + donas de jogos instalados (ex.: a do Onimusha)
+  const mine = st.accounts.filter((a) => a.inLauncher);
   const run = async (key: string, fn: () => Promise<{ ok: boolean; message?: string }>) => {
     setBusy(key);
     try { const r = await fn(); onToast(r.message ?? (r.ok ? 'Pronto' : 'Falhou')); onReload(); } finally { setBusy(null); }
@@ -182,33 +182,24 @@ function AccountsPanel({ st, info, onToast, onReload, setSt }: {
       </section>
 
       <section className="panel">
-        <h2>Contas na Steam do launcher ({own.length})</h2>
-        {!own.length && <p className="muted">Nenhuma ainda.</p>}
-        {own.map((a) => (
+        <h2>Contas do launcher ({mine.length})</h2>
+        <p className="muted small">Ficam aqui as contas logadas na Steam do launcher e as donas de jogos instalados. Quando terminar o jogo de uma conta, use "Tirar do launcher".</p>
+        {!mine.length && <p className="muted">Nenhuma.</p>}
+        {mine.map((a) => (
           <div key={a.steamId64} className="account-row wide">
-            <div><b>{a.personaName || a.accountName}</b> <span className="muted">{a.accountName}</span></div>
-            <span className="muted">{info.counts[a.steamId64] ?? 0} jogos na lista</span>
+            <div>
+              <b>{a.personaName || a.accountName}</b> <span className="muted">{a.accountName}</span>
+              <div className="small">{a.inOwnSteam ? <span className="ok-text">● logada na Steam do launcher</span> : <span className="warn">● falta entrar nesta conta na Steam do launcher</span>} · {a.games} {a.games === 1 ? 'jogo instalado' : 'jogos instalados'}</div>
+            </div>
+            <span className="muted">{info.counts[a.steamId64] ?? 0} na lista</span>
             <div className="row">
               {listButtons(a.steamId64)}
-              <button disabled={!!st.busy} onClick={async () => setSt(await api().removeSteamAccount(a.steamId64))}>Remover</button>
+              {a.inOwnSteam && <button disabled={!!st.busy} onClick={async () => setSt(await api().removeSteamAccount(a.steamId64))}>Sair da conta</button>}
+              <button className="danger" onClick={async () => { setSt(await api().setLauncherAccount(a.steamId64, false)); onToast('Conta tirada do launcher'); }}>Tirar do launcher</button>
             </div>
           </div>
         ))}
       </section>
-
-      {pending.length > 0 && (
-        <section className="panel">
-          <h2>Contas que ainda estão só na Steam principal ({pending.length})</h2>
-          <p className="muted">Adicione à Steam do launcher para a troca automática. Depois, se quiser, tire da Steam principal.</p>
-          {pending.map((a) => (
-            <div key={a.steamId64} className="account-row wide">
-              <div><b>{a.personaName || a.accountName}</b> <span className="muted">{a.accountName}</span></div>
-              <span className="muted">{info.counts[a.steamId64] ?? 0} jogos na lista</span>
-              <div className="row">{listButtons(a.steamId64)}</div>
-            </div>
-          ))}
-        </section>
-      )}
     </div>
   );
 }

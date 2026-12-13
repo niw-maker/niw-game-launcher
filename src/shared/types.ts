@@ -196,6 +196,8 @@ export interface SteamAccountInfo {
   /** Está na Steam principal? */
   inMainSteam: boolean;
   isMainAccount: boolean;
+  /** Conta usada pelo launcher (logada na Steam do launcher ou dona de jogo instalado, e não tirada). */
+  inLauncher: boolean;
   games: number;
 }
 
@@ -274,6 +276,8 @@ export interface Api {
   prepareOwnSteam(): Promise<SteamStatus>;
   openSteamLogin(): Promise<{ ok: boolean; message?: string }>;
   removeSteamAccount(steamId: string): Promise<SteamStatus>;
+  /** Tira (ou devolve) uma conta da lista de contas do launcher. */
+  setLauncherAccount(steamId: string, keep: boolean): Promise<SteamStatus>;
   openFolder(id: number): Promise<void>;
   sessions(id: number): Promise<Session[]>;
   daily(id: number, days: number): Promise<DailyPlaytime[]>;
@@ -298,6 +302,7 @@ export interface Api {
   driveLogout(): Promise<CloudStatus>;
   testRemote(id: 'pasta' | 'gdrive'): Promise<{ ok: boolean; message?: string; status: CloudStatus }>;
   backupAll(): Promise<{ done: number; withoutSave: number; errors: number }>;
+  importLudusavi(): Promise<{ ok: boolean; message?: string }>;
   storeSources(): Promise<StoreSource[]>;
   storeAddSource(url: string): Promise<StoreSource[]>;
   storeRemoveSource(id: number): Promise<StoreSource[]>;

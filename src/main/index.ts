@@ -199,11 +199,18 @@ function registerIpc() {
     return withRunning(db.getGame(id));
   });
   ipcMain.handle('steam:status', () => steam.status());
+  ipcMain.handle('steam:launcherAccount', (_e, id: string, keep: boolean) => {
+    const list = new Set(db.getSetting<string[]>('contasForaDoLauncher', []));
+    if (keep) list.delete(id); else list.add(id);
+    db.setSetting('contasForaDoLauncher', [...list]);
+    send({ type: 'steam-changed' });
+    return steam.status();
+  });
   // jogos de cada conta: a principal ou as do launcher (lista da conta + instalados), com horas e estado
   ipcMain.handle('steam:library', (_e, scope: 'principal' | 'launcher') => {
     const st = steam.status();
     const main = st.accounts.find((a) => a.isMainAccount);
-    const ids = scope === 'principal' ? [main?.steamId64 ?? 'principal', 'principal'] : st.accounts.filter((a) => !a.isMainAccount).map((a) => a.steamId64);
+    const ids = scope === 'principal' ? [main?.steamId64 ?? 'principal', 'principal'] : st.accounts.filter((a) => a.inLauncher).map((a) => a.steamId64);
     const label = (id: string) => { const a = st.accounts.find((x) => x.steamId64 === id); return a ? (a.personaName || a.accountName) : id === 'principal' ? 'principal' : id; };
     const games = db.listGames().filter((g) => g.source === 'steam' && g.steamAppId != null);
     const byApp = new Map(games.map((g) => [g.steamAppId!, g]));

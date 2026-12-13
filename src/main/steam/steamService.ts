@@ -30,10 +30,18 @@ export class SteamService {
     const mainName = this.mainAccountName();
     const ids = new Set([...mainUsers.map((u) => u.steamId64), ...ownUsers.map((u) => u.steamId64)]);
     const counts = new Map<string, number>();
+    // donas de jogos instalados: entram como contas do launcher mesmo sem login em nenhuma Steam
+    // (ex.: a conta comprada do Onimusha), até o usuário tirar
+    const firstGame = new Map<string, string>();
     for (const r of this.db.rawGames()) {
       const acc = (r.steam_account ?? r.steam_owner) as string | null;
-      if (r.source === 'steam' && acc && !r.missing) counts.set(acc, (counts.get(acc) ?? 0) + 1);
+      if (r.source === 'steam' && acc && !r.missing) {
+        counts.set(acc, (counts.get(acc) ?? 0) + 1);
+        if (!firstGame.has(acc)) firstGame.set(acc, String(r.name));
+        ids.add(acc);
+      }
     }
+    const removed = new Set(this.db.getSetting<string[]>('contasForaDoLauncher', []));
     const st = this.accounts.active();
     return {
       mainSteamPath: main,
@@ -46,15 +54,18 @@ export class SteamService {
       accounts: [...ids].map((id) => {
         const o = ownUsers.find((u) => u.steamId64 === id);
         const m = mainUsers.find((u) => u.steamId64 === id);
-        const info = o ?? m!;
+        const info = o ?? m ?? { accountName: '', personaName: `Conta do ${firstGame.get(id) ?? id}` };
+        // a escolha do usuário vale; antes de escolher, usa a conta que entra sozinha na Steam principal
+        const isMain = chosen ? id === chosen : !!mainName && info.accountName.toLowerCase() === mainName.toLowerCase();
         return {
           steamId64: id,
           accountName: info.accountName,
           personaName: info.personaName,
           inOwnSteam: !!o,
           inMainSteam: !!m,
-          // a escolha do usuário vale; antes de escolher, usa a conta que entra sozinha na Steam principal
-          isMainAccount: chosen ? id === chosen : !!mainName && info.accountName.toLowerCase() === mainName.toLowerCase(),
+          isMainAccount: isMain,
+          // contas do launcher: as logadas na Steam do launcher + as donas de jogos instalados (menos as tiradas)
+          inLauncher: !isMain && !removed.has(id) && (!!o || (counts.get(id) ?? 0) > 0),
           games: counts.get(id) ?? 0,
         };
       }).sort((a, b) => Number(b.isMainAccount) - Number(a.isMainAccount) || b.games - a.games),

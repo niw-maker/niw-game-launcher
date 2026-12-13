@@ -9,6 +9,9 @@ import type { Db } from './db';
 import { findRclone, FolderRemote, RcloneDriveRemote } from './cloud/simpleRemotes';
 import { SaveService, type ConflictChoice } from './saves/engine';
 import { ManifestStore } from './saves/manifest';
+import { importLudusavi, ludusaviBackupPath } from './saves/ludusavi';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 
 /** Pasta do servidor do Lucas, vista pela rede do Windows (Samba do CasaOS). */
 const DEFAULT_SERVER_PARENT = '\\\\niwzinn.local\\AppData';
@@ -113,6 +116,38 @@ export function setupSaves(db: Db, dataDir: string, storeRoots: () => string[], 
   ipcMain.handle('cloud:driveLogin', () => tryRun(async () => { await drive.login(); return 'Google Drive conectado'; }));
   ipcMain.handle('cloud:driveLogout', () => { drive.logout(); return status(); });
   ipcMain.handle('cloud:test', (_e, id: 'pasta' | 'gdrive') => tryRun(() => (id === 'pasta' ? folder : drive).test()));
+
+  /**
+   * Traz os backups antigos do Ludusavi como versões do launcher: lê a pasta local dele e, se ela não
+   * existir neste PC, baixa a cópia que o Ludusavi mandou para o Google Drive.
+   */
+  const ludusavi = async () => {
+    let root = ludusaviBackupPath() ?? join(process.env.USERPROFILE ?? '', 'ludusavi-backup');
+    let tmp: string | null = null;
+    if (!existsSync(root)) {
+      if (!drive.configured()) throw new Error('A pasta do Ludusavi não está neste PC e o Google Drive não está conectado');
+      tmp = mkdtempSync(join(tmpdir(), 'niwgl-ludusavi-'));
+      await drive.copyDown('ludusavi-backup', tmp);
+      root = tmp;
+    }
+    try { return await importLudusavi(db, saves, root); } finally { if (tmp) rmSync(tmp, { recursive: true, force: true }); }
+  };
+  ipcMain.handle('saves:importLudusavi', async () => {
+    try {
+      const r = await ludusavi();
+      const extra = (r.already ? `, ${r.already} já estavam` : '') + (r.unmatched.length ? `; adicionados como não instalados: ${r.unmatched.join(', ')}` : '');
+      return { ok: true, message: `Ludusavi: ${r.imported.length} jogos trazidos${extra}` };
+    } catch (e: any) { return { ok: false, message: String(e?.message ?? e) }; }
+  });
+  // primeira vez: traz os saves do Ludusavi sozinho (depois de a biblioteca estar pronta)
+  if (!db.getSetting('ludusaviImportado', false)) {
+    setTimeout(() => {
+      void ludusavi().then((r) => {
+        db.setSetting('ludusaviImportado', true);
+        if (r.imported.length) saves.emit('toast', `Saves antigos do Ludusavi trazidos para ${r.imported.length} jogos`);
+      }).catch((e) => console.error('[ludusavi]', e));
+    }, 30_000);
+  }
 
   // manifesto: atualiza em segundo plano (uma vez por semana)
   void manifest.refresh().catch((e) => console.error('[manifesto]', e));

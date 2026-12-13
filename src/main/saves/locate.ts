@@ -15,6 +15,8 @@ export interface SaveContext {
 
 export interface SaveFile {
   path: string;
+  /** De onde ler o conteúdo, quando não é o próprio caminho (ex.: backup do Ludusavi). */
+  source?: string;
   size: number;
   mtimeMs: number;
 }

@@ -64,7 +64,7 @@ export function SavesPanel({ game, onToast }: { game: Game; onToast: (t: string)
         <div className="versions">
           {versions.map((v) => (
             <div key={v.name} className="version">
-              <span>{new Date(v.createdAt).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}{/_antes/.test(v.name) ? ' (cópia de segurança)' : ''}</span>
+              <span>{new Date(v.createdAt).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}{/_antes/.test(v.name) ? ' (cópia de segurança)' : /_ludusavi/.test(v.name) ? ' (do Ludusavi)' : ''}</span>
               <span className="muted">{bytes(v.size)}</span>
               <span className="muted">{[v.local ? 'PC' : null, ...v.remotes].filter(Boolean).join(' · ')}</span>
               <button disabled={busy || game.running} onClick={async () => {

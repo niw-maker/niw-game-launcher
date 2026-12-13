@@ -151,5 +151,10 @@ export class RcloneDriveRemote implements Remote {
     this.writeSection({ type: 'drive', scope: 'drive', token });
   }
 
+  /** Baixa uma pasta inteira do Drive (ex.: a pasta de backup do Ludusavi) para o PC. */
+  async copyDown(remoteDir: string, dest: string) {
+    await this.rc(['copy', `${DRIVE_REMOTE}:${remoteDir}`, dest], 60 * 60_000);
+  }
+
   logout() { this.writeSection({ type: 'drive', scope: 'drive' }); }
 }

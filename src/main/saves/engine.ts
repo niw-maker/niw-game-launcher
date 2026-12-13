@@ -7,7 +7,7 @@ import type { Db, GameRow } from '../db';
 import type { Remote } from '../cloud/remotes';
 import { normalizeName } from '../library/names';
 import { createSaveZip, exportRegistry, fingerprint, restoreSaveZip } from './archive';
-import { locateSaves, type SaveLocation } from './locate';
+import { locateSaves, type SaveFile, type SaveLocation } from './locate';
 import type { ManifestStore } from './manifest';
 
 /** Versões guardadas no PC (as mais novas). */
@@ -116,8 +116,24 @@ export class SaveService extends EventEmitter {
   }
 
   private prune(r: GameRow) {
-    const list = this.localVersions(r);
+    // as versões trazidas do Ludusavi nunca são apagadas (são o histórico antigo do usuário)
+    const list = this.localVersions(r).filter((n) => !n.includes('_ludusavi'));
     for (const old of list.slice(0, Math.max(0, list.length - KEEP_LOCAL))) rmSync(join(this.localDir(r), old), { force: true });
+  }
+
+  /**
+   * Guarda como versão um save que veio de fora (backup do Ludusavi).
+   * O nome é fixo pela data e pelo conteúdo, então importar de novo não duplica.
+   */
+  async addExternalVersion(r: GameRow, createdAt: number, files: SaveFile[], registryText: string | null, tag: string): Promise<{ name: string; created: boolean }> {
+    const reg = registryText ? [{ key: 'ludusavi', text: registryText }] : [];
+    const fp = fingerprint(files, reg.map((x) => x.text));
+    const name = versionName(createdAt, fp, tag);
+    const dest = join(this.localDir(r), name);
+    if (existsSync(dest)) return { name, created: false };
+    await createSaveZip(dest, String(r.name), files, reg, fp);
+    this.emit('changed', Number(r.id));
+    return { name, created: true };
   }
 
   /** Envia para cada destino as versões que ele ainda não tem. */

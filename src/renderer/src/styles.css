@@ -372,3 +372,4 @@ button.primary { box-shadow: 0 4px 18px var(--glow); }
 .play { background: var(--grad); box-shadow: 0 6px 24px var(--glow); }
 .play:hover:not(:disabled) { background: var(--grad); filter: brightness(1.08); }
 .play:disabled { background: #3a2330; color: #f9a8d4; }
+.ok-text { color: var(--done); }

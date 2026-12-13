@@ -48,7 +48,7 @@ export async function createSaveZip(dest: string, game: string, files: SaveFile[
   const zip = new yazl.ZipFile();
   for (const f of files) {
     const zp = zipPathFor(f.path);
-    zip.addFile(f.path, zp, { mtime: new Date(f.mtimeMs) });
+    zip.addFile(f.source ?? f.path, zp, { mtime: new Date(f.mtimeMs) });
     meta.files.push({ path: f.path, zip: zp, size: f.size, mtimeMs: f.mtimeMs });
   }
   registry.forEach((r, i) => {

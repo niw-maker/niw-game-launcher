@@ -46,6 +46,14 @@ export function CloudSettings({ onToast }: { onToast: (t: string) => void }) {
       </div>
 
       <div className="cloud-card">
+        <div className="cloud-title">🗂️ Saves antigos do Ludusavi</div>
+        <p className="muted small">Os backups que o Ludusavi fez (na pasta dele ou no Drive) viram versões de cada jogo aqui no launcher: dá para restaurar pela tela do jogo e eles vão para a nuvem do launcher. O Ludusavi não é alterado.</p>
+        <div className="row">
+          <button disabled={!!busy} onClick={async () => { setBusy('ludu'); try { const r = await api().importLudusavi(); onToast(r.message ?? (r.ok ? 'Pronto' : 'Falhou')); } finally { setBusy(null); } }}>{busy === 'ludu' ? 'Trazendo…' : 'Trazer saves do Ludusavi'}</button>
+        </div>
+      </div>
+
+      <div className="cloud-card">
         <div className="cloud-title">☁️ Google Drive</div>
         {st.drive.connected ? (
           <>
