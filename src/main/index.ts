@@ -389,6 +389,7 @@ app.whenReady().then(async () => {
   storeApi.downloader.on('done', () => setTimeout(() => { library.rescan(); tracker.rebuildIndex(); }, 3000));
   savesApi.saves.on('toast', (m: string) => send({ type: 'toast', message: m }));
   savesApi.saves.on('changed', (id: number) => send({ type: 'saves-changed', gameId: id }));
+  savesApi.saves.on('ludusavi', () => send({ type: 'ludusavi' }));
   createWindow();
   createTray();
   applyLoginItem(getSettings());

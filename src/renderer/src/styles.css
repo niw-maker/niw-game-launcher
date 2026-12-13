@@ -373,3 +373,11 @@ button.primary { box-shadow: 0 4px 18px var(--glow); }
 .play:hover:not(:disabled) { background: var(--grad); filter: brightness(1.08); }
 .play:disabled { background: #3a2330; color: #f9a8d4; }
 .ok-text { color: var(--done); }
+.progress-box { width: 100%; display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 10px; background: var(--bg2); border: 1px solid var(--line); }
+.progress-box .ok-text, .progress-box .warn { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.spin { animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.ludu-table { display: flex; flex-direction: column; gap: 4px; max-height: 320px; overflow: auto; }
+.ludu-row { display: grid; grid-template-columns: 1fr 80px auto; gap: 10px; align-items: center; font-size: 13px; padding: 5px 0; border-top: 1px solid var(--line); }
+.ludu-row .warn { grid-column: 1 / -1; }
+.place { display: inline-block; font-size: 11px; padding: 2px 8px; margin-left: 4px; border-radius: 10px; background: rgba(94, 234, 212, .12); color: var(--done); }

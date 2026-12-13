@@ -170,6 +170,13 @@ export interface UpdateInfo {
   portable: boolean;
 }
 
+export interface LudusaviStatus {
+  running: boolean;
+  progress: { index: number; total: number; game: string; step: string } | null;
+  result: { imported: string[]; already: number; unmatched: string[]; uploadErrors: string[]; items: { backup: string; game: string; status: string; places: string[]; errors: string[] }[] } | null;
+  error: string | null;
+}
+
 export interface Settings {
   watchedFolders: string[];
   steamPath: string | null;
@@ -237,7 +244,7 @@ export interface SteamStatus {
 }
 
 export interface LauncherEvent {
-  type: 'library-changed' | 'game-started' | 'game-stopped' | 'toast' | 'steam-changed' | 'saves-changed' | 'downloads-changed' | 'store-changed' | 'update-available' | 'update-progress';
+  type: 'library-changed' | 'game-started' | 'game-stopped' | 'toast' | 'steam-changed' | 'saves-changed' | 'downloads-changed' | 'store-changed' | 'update-available' | 'update-progress' | 'ludusavi';
   gameId?: number;
   message?: string;
   progress?: number;
@@ -303,6 +310,7 @@ export interface Api {
   testRemote(id: 'pasta' | 'gdrive'): Promise<{ ok: boolean; message?: string; status: CloudStatus }>;
   backupAll(): Promise<{ done: number; withoutSave: number; errors: number }>;
   importLudusavi(): Promise<{ ok: boolean; message?: string }>;
+  ludusaviStatus(): Promise<LudusaviStatus>;
   storeSources(): Promise<StoreSource[]>;
   storeAddSource(url: string): Promise<StoreSource[]>;
   storeRemoveSource(id: number): Promise<StoreSource[]>;

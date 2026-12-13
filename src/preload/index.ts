@@ -56,6 +56,7 @@ const api: Api = {
   testRemote: (id) => ipcRenderer.invoke('cloud:test', id),
   backupAll: () => ipcRenderer.invoke('saves:backupAll'),
   importLudusavi: () => ipcRenderer.invoke('saves:importLudusavi'),
+  ludusaviStatus: () => ipcRenderer.invoke('saves:ludusaviStatus'),
   storeSources: () => ipcRenderer.invoke('store:sources'),
   storeAddSource: (url) => ipcRenderer.invoke('store:addSource', url),
   storeRemoveSource: (id) => ipcRenderer.invoke('store:removeSource', id),

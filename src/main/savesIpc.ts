@@ -9,7 +9,7 @@ import type { Db } from './db';
 import { findRclone, FolderRemote, RcloneDriveRemote } from './cloud/simpleRemotes';
 import { SaveService, type ConflictChoice } from './saves/engine';
 import { ManifestStore } from './saves/manifest';
-import { importLudusavi, ludusaviBackupPath } from './saves/ludusavi';
+import { importLudusavi, ludusaviBackupPath, type LudusaviImportResult } from './saves/ludusavi';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 
@@ -121,17 +121,40 @@ export function setupSaves(db: Db, dataDir: string, storeRoots: () => string[], 
    * Traz os backups antigos do Ludusavi como versões do launcher: lê a pasta local dele e, se ela não
    * existir neste PC, baixa a cópia que o Ludusavi mandou para o Google Drive.
    */
-  const ludusavi = async () => {
-    let root = ludusaviBackupPath() ?? join(process.env.USERPROFILE ?? '', 'ludusavi-backup');
-    let tmp: string | null = null;
-    if (!existsSync(root)) {
-      if (!drive.configured()) throw new Error('A pasta do Ludusavi não está neste PC e o Google Drive não está conectado');
-      tmp = mkdtempSync(join(tmpdir(), 'niwgl-ludusavi-'));
-      await drive.copyDown('ludusavi-backup', tmp);
-      root = tmp;
-    }
-    try { return await importLudusavi(db, saves, root); } finally { if (tmp) rmSync(tmp, { recursive: true, force: true }); }
+  // estado da importação do Ludusavi, para a tela mostrar o andamento e o resumo (inclusive da automática)
+  let ludu: { running: boolean; progress: { index: number; total: number; game: string; step: string } | null; result: LudusaviImportResult | null; error: string | null } =
+    { running: false, progress: null, result: null, error: null };
+  let luduRun: Promise<LudusaviImportResult> | null = null;
+  const luduChanged = () => saves.emit('ludusavi', ludu);
+
+  const ludusavi = (): Promise<LudusaviImportResult> => {
+    // uma importação por vez: um segundo clique acompanha a que já está rodando
+    if (luduRun) return luduRun;
+    ludu = { running: true, progress: null, result: null, error: null };
+    luduChanged();
+    luduRun = (async () => {
+      let root = ludusaviBackupPath() ?? join(process.env.USERPROFILE ?? '', 'ludusavi-backup');
+      let tmp: string | null = null;
+      if (!existsSync(root)) {
+        if (!drive.configured()) throw new Error('A pasta do Ludusavi não está neste PC e o Google Drive não está conectado');
+        ludu.progress = { index: 0, total: 0, game: '', step: 'baixando os backups do Ludusavi do Google Drive' };
+        luduChanged();
+        tmp = mkdtempSync(join(tmpdir(), 'niwgl-ludusavi-'));
+        await drive.copyDown('ludusavi-backup', tmp);
+        root = tmp;
+      }
+      try {
+        return await importLudusavi(db, saves, root, (p) => { ludu.progress = p; luduChanged(); });
+      } finally {
+        if (tmp) rmSync(tmp, { recursive: true, force: true });
+      }
+    })();
+    luduRun.then((r) => { ludu = { running: false, progress: null, result: r, error: null }; db.setSetting('ludusaviImportado', true); })
+      .catch((e) => { ludu = { running: false, progress: null, result: null, error: String(e?.message ?? e) }; console.error('[ludusavi]', e); })
+      .finally(() => { luduRun = null; luduChanged(); });
+    return luduRun;
   };
+  ipcMain.handle('saves:ludusaviStatus', () => ludu);
   ipcMain.handle('saves:importLudusavi', async () => {
     try {
       const r = await ludusavi();
@@ -143,9 +166,8 @@ export function setupSaves(db: Db, dataDir: string, storeRoots: () => string[], 
   if (!db.getSetting('ludusaviImportado', false)) {
     setTimeout(() => {
       void ludusavi().then((r) => {
-        db.setSetting('ludusaviImportado', true);
         if (r.imported.length) saves.emit('toast', `Saves antigos do Ludusavi trazidos para ${r.imported.length} jogos`);
-      }).catch((e) => console.error('[ludusavi]', e));
+      }).catch(() => undefined);
     }, 30_000);
   }
 

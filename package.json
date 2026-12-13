@@ -1,7 +1,7 @@
 {
   "name": "niw-game-launcher",
   "productName": "Niw Game Launcher",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "private": true,
   "description": "Launcher de jogos pessoal: biblioteca, contas Steam isoladas, saves na nuvem, horas jogadas e loja de repacks, tudo em um",
   "author": "Lucas",

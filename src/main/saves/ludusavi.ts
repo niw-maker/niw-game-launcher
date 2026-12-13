@@ -122,12 +122,25 @@ export function matchGame(b: LudusaviBackup, games: GameRow[]): GameRow | null {
   return score >= 0.85 ? best : null;
 }
 
-export interface LudusaviImportResult { imported: string[]; already: number; unmatched: string[]; uploadErrors: string[] }
+export interface LudusaviImportResult {
+  imported: string[];
+  already: number;
+  unmatched: string[];
+  uploadErrors: string[];
+  /** Resumo por jogo: onde a versão ficou guardada. */
+  items: LudusaviItem[];
+}
 
-export async function importLudusavi(db: Db, saves: SaveService, root: string): Promise<LudusaviImportResult> {
-  const res: LudusaviImportResult = { imported: [], already: 0, unmatched: [], uploadErrors: [] };
+export interface LudusaviItem { backup: string; game: string; status: 'nova' | 'já estava'; places: string[]; errors: string[] }
+
+export type LudusaviProgress = (p: { index: number; total: number; game: string; step: string }) => void;
+
+export async function importLudusavi(db: Db, saves: SaveService, root: string, onProgress: LudusaviProgress = () => undefined): Promise<LudusaviImportResult> {
+  const res: LudusaviImportResult = { imported: [], already: 0, unmatched: [], uploadErrors: [], items: [] };
   const games = db.rawGames();
-  for (const b of listLudusaviBackups(root)) {
+  const list = listLudusaviBackups(root);
+  for (const [i, b] of list.entries()) {
+    onProgress({ index: i + 1, total: list.length, game: b.name, step: 'guardando no PC' });
     let g = matchGame(b, games);
     if (!g) {
       // jogo que nem está mais na biblioteca: entra como "não instalado" para o save não se perder
@@ -139,10 +152,19 @@ export async function importLudusavi(db: Db, saves: SaveService, root: string): 
       res.unmatched.push(b.name);
     }
     const r = await saves.addExternalVersion(g, b.when || Date.now(), b.files, b.registry, '_ludusavi');
-    if (!r.created) { res.already++; continue; }
-    res.imported.push(`${b.name} → ${g.name}`);
+    if (r.created) res.imported.push(`${b.name} → ${g.name}`); else res.already++;
+    // envia sempre: se uma importação anterior parou no meio, completa o que faltou na nuvem
+    const remotes = saves.remotes.filter((x) => x.configured()).map((x) => x.label);
+    onProgress({ index: i + 1, total: list.length, game: b.name, step: remotes.length ? `enviando para ${remotes.join(' e ')}` : 'pronto' });
     const errs = await saves.upload(g);
     res.uploadErrors.push(...errs);
+    res.items.push({
+      backup: b.name,
+      game: String(g.name),
+      status: r.created ? 'nova' : 'já estava',
+      places: ['PC', ...remotes.filter((label) => !errs.some((e) => e.startsWith(label)))],
+      errors: errs,
+    });
   }
   return res;
 }
