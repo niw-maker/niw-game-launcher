@@ -83,7 +83,21 @@ const MIGRATIONS: string[] = [
   // Real-Debrid/TorBox: subpasta (resultado com vários arquivos) e mensagem de andamento
   `ALTER TABLE downloads ADD COLUMN subdir TEXT;
    ALTER TABLE downloads ADD COLUMN note TEXT;`,
+  // tags do usuário (as fixas favorito/zerado ficam nas colunas do jogo ou, para jogos da loja, como tags -1/-2),
+  // marcações por item ('game:<id>' ou 'app:<appid>') e a lista de jogos de cada conta Steam
+  `CREATE TABLE tags (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE COLLATE NOCASE, color TEXT);
+   CREATE TABLE item_tags (tag_id INTEGER NOT NULL, item_key TEXT NOT NULL, PRIMARY KEY (tag_id, item_key));
+   CREATE INDEX item_tags_key ON item_tags(item_key);
+   CREATE TABLE account_games (steam_id TEXT NOT NULL, appid INTEGER NOT NULL, name TEXT NOT NULL, origin TEXT NOT NULL, updated INTEGER, PRIMARY KEY (steam_id, appid));
+   INSERT OR IGNORE INTO account_games(steam_id, appid, name, origin, updated)
+     SELECT COALESCE((SELECT json_extract(value, '$') FROM settings WHERE key = 'mainSteamAccount'), 'principal'), appid, name, 'playnite', updated FROM steam_owned;`,
+  // nome dos jogos marcados na loja (para a "Minha lista")
+  `CREATE TABLE app_names (appid INTEGER PRIMARY KEY, name TEXT NOT NULL);`,
 ];
+
+/** Tags fixas guardadas em item_tags para jogos da loja (que ainda não estão na biblioteca). */
+export const TAG_FAVORITO = -1;
+export const TAG_ZERADO = -2;
 
 export interface ImportedData {
   key: string;
@@ -136,6 +150,10 @@ export class Db {
          FROM sessions WHERE game_id = ?`,
     ).get(since, since, id) as Row;
     const lastSession = agg.last == null ? 0 : Number(agg.last);
+    // tags: do próprio jogo e do appid dele (marcações feitas na loja ou na lista da conta Steam)
+    const appId = (r.steam_appid ?? r.metadata_appid) as number | null;
+    const tagRows = this.sql.prepare('SELECT tag_id FROM item_tags WHERE item_key = ? OR item_key = ?').all(`game:${id}`, appId != null ? `app:${appId}` : '-') as Row[];
+    const tagIds = tagRows.map((t) => Number(t.tag_id));
     const importedLast = r.imported_last_played == null ? 0 : Number(r.imported_last_played);
     return {
       id,
@@ -150,8 +168,9 @@ export class Db {
       steamAccount: (r.steam_account as string) ?? null,
       playtimeManual: r.playtime_manual == null ? null : Number(r.playtime_manual),
       importedSeconds: Number(r.imported_seconds),
-      favorite: !!r.favorite,
-      completed: !!r.completed,
+      favorite: !!r.favorite || tagIds.includes(TAG_FAVORITO),
+      completed: !!r.completed || tagIds.includes(TAG_ZERADO),
+      tags: [...new Set(tagIds.filter((t) => t > 0))],
       completedAt: r.completed_at == null ? null : Number(r.completed_at),
       hidden: !!r.hidden,
       trackPlaytime: !!r.track_playtime,

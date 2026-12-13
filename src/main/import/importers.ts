@@ -82,6 +82,8 @@ export async function importPlaynite(db: Db, lib: LibraryService, playniteDir: s
       // jogos que a conta principal tem (ou recebe por compartilhamento familiar), instalados ou não
       db.sql.prepare('INSERT INTO steam_owned(appid, name, family, playnite_id, updated) VALUES(?, ?, ?, ?, ?) ON CONFLICT(appid) DO UPDATE SET name = excluded.name, family = excluded.family, playnite_id = excluded.playnite_id, updated = excluded.updated')
         .run(appId, g.name, /family/i.test(g.source ?? '') ? 1 : 0, g.id, Date.now());
+      db.sql.prepare("INSERT OR IGNORE INTO account_games(steam_id, appid, name, origin, updated) VALUES(?, ?, ?, 'playnite', ?)")
+        .run(lib.mainSteamAccount() ?? 'principal', appId, g.name, Date.now());
       const row = db.findBySteamApp(appId);
       if (row) {
         // jogo de outra conta que o Playnite abria por um .bat do TcNo: guarda como atalho até a v0.2

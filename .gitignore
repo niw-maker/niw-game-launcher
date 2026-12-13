@@ -13,3 +13,6 @@ abrir claude aqui.bat
 # aria2c.exe é baixado por scripts/baixar-aria2.mjs na hora de gerar o pacote
 resources/bin/
 dist-teste/
+
+# anotações do Lucas
+mudanças no app.txt

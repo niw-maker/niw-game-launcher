@@ -15,6 +15,8 @@ import { SteamService } from './steam/steamService';
 import { setupSaves } from './savesIpc';
 import { setupStore } from './storeIpc';
 import { initLog, write as logWrite } from './log';
+import { appKey, TagService } from './tags';
+import { AccountGames } from './steam/accountGames';
 import { checkForUpdate, createShortcuts, downloadAndInstall, portableExe } from './updater';
 import type { UpdateInfo } from '@shared/types';
 
@@ -43,6 +45,8 @@ const library = new LibraryService(db, IMAGES);
 const tracker = new PlaytimeTracker(db, () => library.watchedFolders());
 const accounts = new AccountLauncher(new OwnSteam(join(DATA, 'steam-contas')), join(DATA, 'sessao-conta.json'), (id) => tracker.runningIds().includes(id));
 const steam = new SteamService(db, library, accounts);
+const tags = new TagService(db);
+const accountGames = new AccountGames(db, () => [library.steamPath(), accounts.own.dir].filter((x): x is string => !!x));
 let savesApi: ReturnType<typeof setupSaves> | null = null;
 let storeApi: ReturnType<typeof setupStore> | null = null;
 const watcher = new ProcessWatcher(join(SCRIPTS, 'process-watch.ps1'), (procs) => {
@@ -144,11 +148,12 @@ function registerIpc() {
     if (patch.exePath !== undefined) cols.exe_path = patch.exePath;
     if (patch.args !== undefined) cols.args = patch.args;
     if (patch.workDir !== undefined) cols.work_dir = patch.workDir;
-    if (patch.favorite !== undefined) cols.favorite = patch.favorite ? 1 : 0;
+    // favorito/zerado também marcam o appid (aparece na loja e na lista da conta Steam)
+    if (patch.favorite !== undefined) tags.setGameFlag(id, 'favorite', patch.favorite);
     if (patch.hidden !== undefined) cols.hidden = patch.hidden ? 1 : 0;
     if (patch.trackPlaytime !== undefined) cols.track_playtime = patch.trackPlaytime ? 1 : 0;
     if (patch.playtimeManual !== undefined) cols.playtime_manual = patch.playtimeManual;
-    if (patch.completed !== undefined) { cols.completed = patch.completed ? 1 : 0; cols.completed_at = patch.completed ? Date.now() : null; }
+    if (patch.completed !== undefined) tags.setGameFlag(id, 'completed', patch.completed);
     db.patchRaw(id, cols);
     if (patch.playtimeManual !== undefined) library.recomputeImported(id);
     if (patch.exePath !== undefined || patch.trackPlaytime !== undefined) tracker.rebuildIndex();
@@ -194,6 +199,57 @@ function registerIpc() {
     return withRunning(db.getGame(id));
   });
   ipcMain.handle('steam:status', () => steam.status());
+  // jogos de cada conta: a principal ou as do launcher (lista da conta + instalados), com horas e estado
+  ipcMain.handle('steam:library', (_e, scope: 'principal' | 'launcher') => {
+    const st = steam.status();
+    const main = st.accounts.find((a) => a.isMainAccount);
+    const ids = scope === 'principal' ? [main?.steamId64 ?? 'principal', 'principal'] : st.accounts.filter((a) => !a.isMainAccount).map((a) => a.steamId64);
+    const label = (id: string) => { const a = st.accounts.find((x) => x.steamId64 === id); return a ? (a.personaName || a.accountName) : id === 'principal' ? 'principal' : id; };
+    const games = db.listGames().filter((g) => g.source === 'steam' && g.steamAppId != null);
+    const byApp = new Map(games.map((g) => [g.steamAppId!, g]));
+    const seen = new Set<number>();
+    const out = accountGames.list(ids).filter((r) => !seen.has(r.appId) && seen.add(r.appId)).map((r) => {
+      const g = byApp.get(r.appId);
+      return { appId: r.appId, name: g?.name ?? r.name, installed: !!g && !g.missing, gameId: g?.id ?? null, playtimeSeconds: g?.playtimeSeconds ?? 0, steamId: r.steamId, account: label(r.steamId), origin: r.origin };
+    });
+    // instalados dessas contas que ainda não estão na lista
+    for (const g of games) {
+      const owner = g.steamAccount ?? g.steamOwner;
+      const mine = scope === 'principal' ? (!owner || owner === main?.steamId64) : (!!owner && ids.includes(owner));
+      if (!mine || seen.has(g.steamAppId!)) continue;
+      seen.add(g.steamAppId!);
+      out.push({ appId: g.steamAppId!, name: g.name, installed: !g.missing, gameId: g.id, playtimeSeconds: g.playtimeSeconds, steamId: owner ?? '', account: label(owner ?? ''), origin: 'instalado' });
+    }
+    return out.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+  });
+  ipcMain.handle('accgames:info', () => ({ linked: accountGames.linked(), counts: accountGames.counts() }));
+  ipcMain.handle('accgames:login', async () => {
+    try {
+      const r = await accountGames.login(win);
+      send({ type: 'steam-changed' });
+      const a = steam.status().accounts.find((x) => x.steamId64 === r.steamId);
+      return { ok: true, message: `${a ? a.personaName || a.accountName : r.steamId}: ${r.count} jogos na lista` };
+    } catch (e: any) { return { ok: false, message: String(e?.message ?? e) }; }
+  });
+  ipcMain.handle('accgames:refresh', async (_e, id: string) => {
+    try { const n = await accountGames.refresh(id); send({ type: 'steam-changed' }); return { ok: true, message: `${n} jogos na lista` }; } catch (e: any) { return { ok: false, message: String(e?.message ?? e) }; }
+  });
+  ipcMain.handle('accgames:forget', (_e, id: string) => { accountGames.forget(id); send({ type: 'steam-changed' }); });
+  ipcMain.handle('tags:list', () => tags.list());
+  ipcMain.handle('tags:create', (_e, n: string, c: string | null) => tags.create(n, c));
+  ipcMain.handle('tags:remove', (_e, id: number) => { const r = tags.remove(id); send({ type: 'library-changed' }); return r; });
+  ipcMain.handle('tags:set', (_e, k: string, t: number, on: boolean, name?: string) => {
+    tags.set(k, t, on);
+    if (name && k.startsWith('app:')) tags.rememberName(Number(k.slice(4)), name);
+    send({ type: 'library-changed' });
+  });
+  ipcMain.handle('tags:appNames', () => tags.appNames());
+  ipcMain.handle('tags:all', () => tags.all());
+  ipcMain.handle('tags:appFlag', (_e, a: number, f: 'favorite' | 'completed', on: boolean, name?: string) => {
+    tags.setAppFlag(a, f, on);
+    if (name) tags.rememberName(a, name);
+    send({ type: 'library-changed' });
+  });
   // jogos da conta principal (lista do Playnite) + os instalados, com horas
   ipcMain.handle('steam:owned', () => {
     const games = db.listGames().filter((g) => g.source === 'steam' && g.steamAppId != null);
@@ -215,6 +271,8 @@ function registerIpc() {
   ipcMain.handle('steam:install', async (_e, appId: number) => { await shell.openExternal(`steam://install/${appId}`); });
   ipcMain.handle('steam:setMain', (_e, id: string) => {
     db.setSetting('mainSteamAccount', id);
+    // lista que veio do Playnite antes de escolher a conta principal
+    db.sql.prepare("UPDATE OR IGNORE account_games SET steam_id = ? WHERE steam_id = 'principal'").run(id);
     library.recomputeAll();
     send({ type: 'steam-changed' });
     return steam.status();
@@ -349,6 +407,7 @@ app.whenReady().then(async () => {
   watcher.start();
   library.startWatching();
   await firstRun();
+  try { accountGames.syncLocal(); } catch (e) { console.error('[contas]', e); }
   // versões antigas somavam as horas de todas as contas: reimporta separando por origem (só leitura)
   if (!db.getSetting('importV2', false)) {
     try { await importPlaynite(db, library, getSettings().playnitePath || DEFAULT_PLAYNITE, join(SCRIPTS, 'playnite-export.ps1')); } catch (e) { console.error('[playnite]', e); }

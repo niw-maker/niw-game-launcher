@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { DailyPlaytime, Game, MetadataCandidate, Session, SteamStatus } from '@shared/types';
 import { api, formatHours, formatLastPlayed, imgUrl } from './format';
 import { SavesPanel } from './SavesPanel';
+import { TagEditor, useTags } from './tagsUi';
 
 interface Props {
   game: Game;
@@ -95,6 +96,8 @@ export function GameDetail({ game, onBack, onChanged, onToast }: Props) {
         </div>
 
         <div className="col-side">
+          <h3>Tags</h3>
+          <GameTags game={game} onChanged={onChanged} />
           <h3>Informações</h3>
           <dl>
             <dt>Origem</dt><dd>{{ steam: 'Steam', pasta: 'Pasta vigiada', manual: 'Adicionado à mão', playnite: 'Importado do Playnite' }[game.source]}</dd>
@@ -185,4 +188,9 @@ function MetadataDialog({ game, onClose, onApplied }: { game: Game; onClose: () 
       </div>
     </div>
   );
+}
+
+function GameTags({ game, onChanged }: { game: Game; onChanged: () => void }) {
+  const { tags, reload } = useTags();
+  return <TagEditor itemKey={`game:${game.id}`} current={game.tags} tags={tags} onChanged={() => { void reload(); onChanged(); }} compact />;
 }

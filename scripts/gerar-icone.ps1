@@ -1,4 +1,4 @@
-﻿# Gera build/icon.png (512x512): controle de videogame branco sobre um quadrado arredondado roxo→ciano.
+﻿# Gera build/icon.png (512x512): controle de videogame rosa sobre um quadrado arredondado carvão.
 # Uso: powershell -ExecutionPolicy Bypass -File scripts/gerar-icone.ps1 build/icon.png
 param([string]$Saida = 'build/icon.png')
 Add-Type -AssemblyName System.Drawing
@@ -17,27 +17,27 @@ function RoundRect([float]$x, [float]$y, [float]$w, [float]$h, [float]$r) {
 
 # fundo
 $bg = RoundRect 16 16 480 480 140
-$grad = New-Object System.Drawing.Drawing2D.LinearGradientBrush (New-Object System.Drawing.Point 0, 0), (New-Object System.Drawing.Point $s, $s), ([System.Drawing.Color]::FromArgb(255, 124, 92, 255)), ([System.Drawing.Color]::FromArgb(255, 34, 211, 238))
+$grad = New-Object System.Drawing.Drawing2D.LinearGradientBrush (New-Object System.Drawing.Point 0, 0), (New-Object System.Drawing.Point $s, $s), ([System.Drawing.Color]::FromArgb(255, 44, 40, 52)), ([System.Drawing.Color]::FromArgb(255, 14, 13, 18))
 $g.FillPath($grad, $bg)
 # brilho suave no topo
 # (o gradiente cobre a altura toda: um gradiente menor se repetiria e criaria uma faixa)
-$shine = New-Object System.Drawing.Drawing2D.LinearGradientBrush (New-Object System.Drawing.Point 0, 15), (New-Object System.Drawing.Point 0, 497), ([System.Drawing.Color]::FromArgb(70, 255, 255, 255)), ([System.Drawing.Color]::FromArgb(0, 255, 255, 255))
+$shine = New-Object System.Drawing.Drawing2D.LinearGradientBrush (New-Object System.Drawing.Point 0, 15), (New-Object System.Drawing.Point 0, 497), ([System.Drawing.Color]::FromArgb(40, 249, 168, 212)), ([System.Drawing.Color]::FromArgb(0, 249, 168, 212))
 $g.FillPath($shine, $bg)
 
 # corpo do controle: barra central + duas alças
-$white = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(255, 255, 255, 255))
+$white = New-Object System.Drawing.Drawing2D.LinearGradientBrush (New-Object System.Drawing.Point 0, 160), (New-Object System.Drawing.Point 0, 380), ([System.Drawing.Color]::FromArgb(255, 251, 191, 222)), ([System.Drawing.Color]::FromArgb(255, 236, 72, 153))
 # cada peça pintada separada (somar as formas num caminho só deixava as sobreposições vazadas)
 $g.FillPath($white, (RoundRect 96 168 320 150 120))
 $g.FillEllipse($white, 86, 200, 150, 170)
 $g.FillEllipse($white, 276, 200, 150, 170)
 
 # sombra das peças (cor do fundo)
-$dark = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(255, 60, 52, 140))
+$dark = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(255, 28, 24, 34))
 # direcional (cruz)
 $g.FillPath($dark, (RoundRect 142 226 26 74 10))
 $g.FillPath($dark, (RoundRect 118 250 74 26 10))
 # botões
-$cols = @(@(255, 239, 68, 68), @(255, 34, 197, 94), @(255, 59, 130, 246), @(255, 245, 158, 11))
+$cols = @(@(255, 28, 24, 34), @(255, 28, 24, 34), @(255, 28, 24, 34), @(255, 28, 24, 34))
 $pos = @(@(352, 222), @(380, 250), @(324, 250), @(352, 278))
 for ($i = 0; $i -lt 4; $i++) {
   $b = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb($cols[$i][0], $cols[$i][1], $cols[$i][2], $cols[$i][3]))

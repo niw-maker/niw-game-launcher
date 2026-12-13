@@ -4,6 +4,7 @@ import { api } from './format';
 import { CloudSettings } from './CloudSettings';
 import { UpdateSection } from './UpdateSection';
 import { DebridSettings } from './DebridSettings';
+import type { SteamStatus } from '@shared/types';
 
 export function SettingsPage({ onToast, onChanged }: { onToast: (t: string) => void; onChanged: () => void }) {
   const [s, setS] = useState<Settings | null>(null);
@@ -24,6 +25,8 @@ export function SettingsPage({ onToast, onChanged }: { onToast: (t: string) => v
       <h1>Configurações</h1>
 
       <UpdateSection onToast={onToast} />
+
+      <MainAccountSection />
 
       <section>
         <h2>Pastas vigiadas</h2>
@@ -67,5 +70,22 @@ export function SettingsPage({ onToast, onChanged }: { onToast: (t: string) => v
         </label>
       </section>
     </div>
+  );
+}
+
+function MainAccountSection() {
+  const [st, setSt] = useState<SteamStatus | null>(null);
+  useEffect(() => { void api().steamStatus().then(setSt); }, []);
+  if (!st) return null;
+  const main = st.accounts.find((a) => a.isMainAccount);
+  return (
+    <section>
+      <h2>Conta principal da Steam</h2>
+      <p className="muted">Só as horas da Steam desta conta contam no tempo de jogo; nas contas compradas valem as horas do Playnite e o que você jogar pelo launcher.</p>
+      <select value={main?.steamId64 ?? ''} onChange={async (e) => setSt(await api().setMainSteamAccount(e.target.value))}>
+        {!main && <option value="">(escolha)</option>}
+        {st.accounts.map((a) => <option key={a.steamId64} value={a.steamId64}>{(a.personaName || a.accountName) + ' (' + a.accountName + ')'}</option>)}
+      </select>
+    </section>
   );
 }

@@ -15,6 +15,8 @@ export interface Game {
   steamOwner: string | null;
   /** Conta escolhida à mão (vence o LastOwner). */
   steamAccount: string | null;
+  /** Ids das tags criadas pelo usuário. */
+  tags: number[];
   /** Horas de antes do launcher definidas à mão (segundos), ou null para usar as importadas. */
   playtimeManual: number | null;
   /** Horas de antes do launcher que estão valendo (segundos). */
@@ -197,6 +199,20 @@ export interface SteamAccountInfo {
   games: number;
 }
 
+export interface TagInfo { id: number; name: string; color: string | null; count: number }
+
+/** Jogo de uma conta Steam (instalado ou não). */
+export interface SteamLibItem {
+  appId: number;
+  name: string;
+  installed: boolean;
+  gameId: number | null;
+  playtimeSeconds: number;
+  steamId: string;
+  account: string;
+  origin: string;
+}
+
 export interface SteamOwnedGame {
   appId: number;
   name: string;
@@ -231,6 +247,22 @@ export interface Api {
   updateGame(id: number, patch: Partial<Pick<Game, 'name' | 'exePath' | 'args' | 'workDir' | 'favorite' | 'completed' | 'hidden' | 'trackPlaytime' | 'playtimeManual'>>): Promise<Game | null>;
   setMainSteamAccount(steamId64: string): Promise<SteamStatus>;
   steamOwned(): Promise<SteamOwnedGame[]>;
+  /** Jogos da conta principal ou das contas do launcher. */
+  steamLibrary(scope: 'principal' | 'launcher'): Promise<SteamLibItem[]>;
+  /** Contas com login na loja guardado e quantos jogos cada uma tem na lista. */
+  accountGamesInfo(): Promise<{ linked: string[]; counts: Record<string, number> }>;
+  accountGamesLogin(): Promise<{ ok: boolean; message?: string }>;
+  accountGamesRefresh(steamId: string): Promise<{ ok: boolean; message?: string }>;
+  accountGamesForget(steamId: string): Promise<void>;
+  tagsList(): Promise<TagInfo[]>;
+  tagCreate(name: string, color?: string | null): Promise<TagInfo[]>;
+  tagRemove(id: number): Promise<TagInfo[]>;
+  tagSet(itemKey: string, tagId: number, on: boolean, name?: string): Promise<void>;
+  /** Nomes dos jogos marcados na loja (appid → nome). */
+  tagsAppNames(): Promise<Record<number, string>>;
+  /** Todas as marcações: chave do item ('game:<id>' ou 'app:<appid>') → ids das tags (-1 favorito, -2 zerado). */
+  tagsAll(): Promise<Record<string, number[]>>;
+  setAppFlag(appId: number, flag: 'favorite' | 'completed', on: boolean, name?: string): Promise<void>;
   steamInstall(appId: number): Promise<void>;
   removeGame(id: number): Promise<void>;
   addGameManual(exePath: string): Promise<Game | null>;

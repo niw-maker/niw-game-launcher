@@ -1,8 +1,9 @@
 // Vitrine da loja (recomendados) e janela de opções de download de um jogo.
 import { useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Cloud, Download, X } from 'lucide-react';
+import { CheckCircle2, ChevronLeft, ChevronRight, Cloud, Download, Star, X } from 'lucide-react';
 import type { DebridInfo, StoreHomeItem, StoreHomeSection, StoreOption } from '@shared/types';
 import { api } from './format';
+import { itemTags, matches, TagEditor, TagFilterBar, useTags, type TagFilter } from './tagsUi';
 
 export function OptionRow({ o, debrid, onDownload }: {
   o: StoreOption;
@@ -55,12 +56,36 @@ function Row({ section, onPick }: { section: StoreHomeSection; onPick: (i: Store
 
 export function StoreHome({ onPick }: { onPick: (i: StoreHomeItem) => void }) {
   const [sections, setSections] = useState<StoreHomeSection[] | null>(null);
+  const { tags, marks } = useTags();
+  const [filters, setFilters] = useState<TagFilter[]>([]);
+  const [names, setNames] = useState<Record<number, string>>({});
   useEffect(() => { void api().storeHome().then(setSections); }, []);
-  if (!sections) return <div className="muted pad">Carregando recomendados…</div>;
-  if (!sections.length) return <div className="muted pad">Não consegui carregar os recomendados (sem internet?). Use a busca acima.</div>;
+  useEffect(() => { void api().tagsAppNames().then(setNames); }, [marks]);
+  // "Minha lista": jogos da loja que você marcou (favorito, zerado ou suas tags)
+  const mine = Object.keys(marks).filter((k) => k.startsWith('app:')).map((k) => Number(k.slice(4)))
+    .filter((appId) => names[appId] && matches({ appId, installed: true }, filters, marks));
+  const listView = filters.length > 0 && (
+    <section className="shelf">
+      <div className="shelf-head"><h2>Minha lista ({mine.length})</h2></div>
+      <div className="mylist">
+        {mine.map((appId) => (
+          <button key={appId} className="shelf-card" onClick={() => onPick({ appId, name: names[appId], cover: `https://cdn.akamai.steamstatic.com/steam/apps/${appId}/library_600x900_2x.jpg`, header: `https://cdn.akamai.steamstatic.com/steam/apps/${appId}/header.jpg`, hero: null, description: null, genres: [] })}>
+            <img src={`https://cdn.akamai.steamstatic.com/steam/apps/${appId}/library_600x900_2x.jpg`} alt="" loading="lazy" onError={(e) => { e.currentTarget.src = `https://cdn.akamai.steamstatic.com/steam/apps/${appId}/header.jpg`; }} />
+            <span className="shelf-name">{names[appId]}</span>
+          </button>
+        ))}
+        {!mine.length && <div className="muted">Nenhum jogo da loja com essas marcações. Marque jogos pela janela de cada um (estrela, zerado ou tags).</div>}
+      </div>
+    </section>
+  );
+  const bar = <TagFilterBar tags={tags} value={filters} onChange={setFilters} hide={['nao-instalado', 'nao-zerado']} />;
+  if (filters.length) return <div className="store-home">{bar}{listView}</div>;
+  if (!sections) return <div className="store-home">{bar}<div className="muted pad">Carregando recomendados…</div></div>;
+  if (!sections.length) return <div className="store-home">{bar}<div className="muted pad">Não consegui carregar os recomendados (sem internet?). Use a busca acima.</div></div>;
   const featured = sections.find((s) => s.id === 'destaque')?.items[0];
   return (
     <div className="store-home">
+      {bar}
       {featured && (
         <button className="feature" style={{ backgroundImage: featured.hero ? `url("${featured.hero}")` : undefined }} onClick={() => onPick(featured)}>
           <div className="feature-fade" />
@@ -85,6 +110,9 @@ export function GameOptionsModal({ item, debrid, onClose, onDownload }: {
 }) {
   const [opts, setOpts] = useState<StoreOption[] | null>(null);
   const [error, setError] = useState<string | undefined>();
+  const { tags, marks, reload } = useTags();
+  const ids = itemTags({ appId: item.appId, installed: true }, marks);
+  const flag = async (f: 'favorite' | 'completed') => { await api().setAppFlag(item.appId, f, !ids.includes(f === 'favorite' ? -1 : -2), item.name); await reload(); };
   useEffect(() => {
     void api().storeOptions(item.appId).then((r) => { setOpts(r.options); setError(r.error); });
   }, [item.appId]);
@@ -98,6 +126,11 @@ export function GameOptionsModal({ item, debrid, onClose, onDownload }: {
           <h2>{item.name}</h2>
         </div>
         <div className="game-modal-body">
+          <div className="row">
+            <button className={`chip ${ids.includes(-1) ? 'on' : ''}`} onClick={() => flag('favorite')}><Star size={14} fill={ids.includes(-1) ? 'currentColor' : 'none'} />Favorito</button>
+            <button className={`chip ${ids.includes(-2) ? 'on' : ''}`} onClick={() => flag('completed')}><CheckCircle2 size={14} />Zerado</button>
+            <TagEditor itemKey={`app:${item.appId}`} name={item.name} current={ids.filter((x) => x > 0)} tags={tags} onChanged={() => void reload()} compact />
+          </div>
           {item.description && <p className="muted">{item.description}</p>}
           {!opts && <div className="muted">Procurando nas suas fontes…</div>}
           {error && <div className="warn small">{error}</div>}
