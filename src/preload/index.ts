@@ -54,6 +54,7 @@ const api: Api = {
   driveLogin: () => ipcRenderer.invoke('cloud:driveLogin'),
   driveLogout: () => ipcRenderer.invoke('cloud:driveLogout'),
   testRemote: (id) => ipcRenderer.invoke('cloud:test', id),
+  depsRetry: () => ipcRenderer.invoke('deps:retry'),
   backupAll: () => ipcRenderer.invoke('saves:backupAll'),
   importLudusavi: () => ipcRenderer.invoke('saves:importLudusavi'),
   ludusaviStatus: () => ipcRenderer.invoke('saves:ludusaviStatus'),

@@ -6,7 +6,8 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { CloudStatus } from '@shared/types';
 import type { Db } from './db';
-import { findRclone, FolderRemote, RcloneDriveRemote } from './cloud/simpleRemotes';
+import { FolderRemote, RcloneDriveRemote } from './cloud/simpleRemotes';
+import { Deps } from './deps';
 import { SaveService, type ConflictChoice } from './saves/engine';
 import { ManifestStore } from './saves/manifest';
 import { importLudusavi, ludusaviBackupPath, type LudusaviImportResult } from './saves/ludusavi';
@@ -19,12 +20,15 @@ const LUDUSAVI_RCLONE_CONF = join(process.env.APPDATA ?? '', 'rclone', 'rclone.c
 
 export function setupSaves(db: Db, dataDir: string, storeRoots: () => string[], getWin: () => BrowserWindow | null, binDir: string) {
   const folderPath = () => db.getSetting<string | null>('nuvemPasta', null);
-  const rcloneExe = () => findRclone([
+  // rclone: o baixado pelo launcher (%APPDATA%\NiwGameLauncher\bin), o embutido, o do launcher antigo ou o do WinGet.
+  // Se não houver nenhum, o launcher baixa sozinho a versão oficial (deps.ts).
+  const deps = new Deps(join(dataDir, 'bin'), () => [
     join(binDir, 'rclone.exe'),
     db.getSetting<string>('rcloneExe', ''),
-    'C:\\Users\\Lucas\\Documents\\meu launcher jogos\\rclone\\rclone.exe',
+    join(process.env.USERPROFILE ?? '', 'Documents', 'meu launcher jogos', 'rclone', 'rclone.exe'),
     join(process.env.LOCALAPPDATA ?? '', 'Microsoft', 'WinGet', 'Links', 'rclone.exe'),
   ]);
+  const rcloneExe = () => deps.findRclone();
   const folder = new FolderRemote(folderPath);
   const drive = new RcloneDriveRemote(rcloneExe, join(dataDir, 'rclone.conf'));
 
@@ -40,6 +44,7 @@ export function setupSaves(db: Db, dataDir: string, storeRoots: () => string[], 
   const status = (): CloudStatus => ({
     folder: { path: folderPath(), suggested: existsSync(DEFAULT_SERVER_PARENT) ? join(DEFAULT_SERVER_PARENT, 'niw-launcher-saves') : null },
     drive: { connected: drive.configured(), rcloneFound: !!rcloneExe(), ludusaviLoginFound: existsSync(LUDUSAVI_RCLONE_CONF) },
+    deps: deps.status,
   });
 
   const ask = async (message: string): Promise<ConflictChoice> => {
@@ -112,8 +117,17 @@ export function setupSaves(db: Db, dataDir: string, storeRoots: () => string[], 
     db.setSetting('nuvemPasta', path);
     return status();
   });
-  ipcMain.handle('cloud:driveLudusavi', () => tryRun(async () => `Google Drive conectado com o login do Ludusavi (${drive.importExisting(LUDUSAVI_RCLONE_CONF)})`));
-  ipcMain.handle('cloud:driveLogin', () => tryRun(async () => { await drive.login(); return 'Google Drive conectado'; }));
+  ipcMain.handle('cloud:driveLudusavi', () => tryRun(async () => { await deps.ensureRclone(); const name = drive.importExisting(LUDUSAVI_RCLONE_CONF); afterDriveConnected(); return `Google Drive conectado com o login do Ludusavi (${name})`; }));
+  ipcMain.handle('cloud:driveLogin', () => tryRun(async () => { await deps.ensureRclone(); await drive.login(); afterDriveConnected(); return 'Google Drive conectado'; }));
+  ipcMain.handle('deps:retry', async () => { try { await deps.ensureRclone(); } catch { /* o estado mostra o erro */ } return status(); });
+  // Drive conectado num PC novo: traz sozinho os saves antigos do Ludusavi que estão no Drive
+  function afterDriveConnected() {
+    if (!db.getSetting('ludusaviImportado', false)) void ludusavi().catch(() => undefined);
+    saves.retryPendingNow();
+  }
+  // na abertura: confere e baixa o que faltar, em segundo plano
+  setTimeout(() => { void deps.ensureRclone().catch((e) => console.error('[dependências]', e)); }, 3000);
+  deps.on('changed', () => saves.emit('deps'));
   ipcMain.handle('cloud:driveLogout', () => { drive.logout(); return status(); });
   ipcMain.handle('cloud:test', (_e, id: 'pasta' | 'gdrive') => tryRun(() => (id === 'pasta' ? folder : drive).test()));
 
@@ -137,6 +151,7 @@ export function setupSaves(db: Db, dataDir: string, storeRoots: () => string[], 
       let tmp: string | null = null;
       if (!existsSync(root)) {
         if (!drive.configured()) throw new Error('A pasta do Ludusavi não está neste PC e o Google Drive não está conectado');
+        await deps.ensureRclone();
         ludu.progress = { index: 0, total: 0, game: '', step: 'baixando os backups do Ludusavi do Google Drive' };
         luduChanged();
         tmp = mkdtempSync(join(tmpdir(), 'niwgl-ludusavi-'));

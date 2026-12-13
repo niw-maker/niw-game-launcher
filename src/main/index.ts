@@ -390,6 +390,7 @@ app.whenReady().then(async () => {
   savesApi.saves.on('toast', (m: string) => send({ type: 'toast', message: m }));
   savesApi.saves.on('changed', (id: number) => send({ type: 'saves-changed', gameId: id }));
   savesApi.saves.on('ludusavi', () => send({ type: 'ludusavi' }));
+  savesApi.saves.on('deps', () => send({ type: 'deps' }));
   createWindow();
   createTray();
   applyLoginItem(getSettings());

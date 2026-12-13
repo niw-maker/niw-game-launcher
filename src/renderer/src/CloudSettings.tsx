@@ -7,7 +7,11 @@ export function CloudSettings({ onToast }: { onToast: (t: string) => void }) {
   const [st, setSt] = useState<CloudStatus | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
-  useEffect(() => { void api().cloudStatus().then(setSt); }, []);
+  useEffect(() => {
+    void api().cloudStatus().then(setSt);
+    // andamento do download automático do rclone
+    return api().onEvent((e) => { if (e.type === 'deps') void api().cloudStatus().then(setSt); });
+  }, []);
   if (!st) return null;
 
   const act = async (label: string, fn: () => Promise<{ ok: boolean; message?: string; status: CloudStatus }>) => {
@@ -59,7 +63,15 @@ export function CloudSettings({ onToast }: { onToast: (t: string) => void }) {
             </div>
           </>
         ) : !st.drive.rcloneFound ? (
-          <p className="warn small">O launcher não achou o rclone, que faz o login no Drive.</p>
+          <div className="small">
+            {st.deps.rclone.state === 'baixando' && <span>Baixando o rclone (ferramenta que conecta ao Google Drive)… {st.deps.rclone.progress ?? 0}%</span>}
+            {st.deps.rclone.state === 'verificando' && <span className="muted">Conferindo as ferramentas do launcher…</span>}
+            {st.deps.rclone.state === 'erro' && (
+              <span className="warn">Não consegui baixar o rclone: {st.deps.rclone.error}{' '}
+                <button className="link" onClick={async () => setSt(await api().depsRetry())}>tentar de novo</button>
+              </span>
+            )}
+          </div>
         ) : (
           <div className="row">
             {st.drive.ludusaviLoginFound && (

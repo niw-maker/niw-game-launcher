@@ -88,6 +88,12 @@ export interface CloudStatus {
   /** Pasta (local ou de rede) onde os saves são copiados. */
   folder: { path: string | null; suggested: string | null };
   drive: { connected: boolean; rcloneFound: boolean; ludusaviLoginFound: boolean };
+  deps: DepStatus;
+}
+
+/** Ferramentas que o launcher baixa sozinho quando faltam. */
+export interface DepStatus {
+  rclone: { state: 'verificando' | 'pronto' | 'baixando' | 'erro'; path: string | null; version: string | null; error: string | null; progress?: number };
 }
 
 export interface StoreSource {
@@ -244,7 +250,7 @@ export interface SteamStatus {
 }
 
 export interface LauncherEvent {
-  type: 'library-changed' | 'game-started' | 'game-stopped' | 'toast' | 'steam-changed' | 'saves-changed' | 'downloads-changed' | 'store-changed' | 'update-available' | 'update-progress' | 'ludusavi';
+  type: 'library-changed' | 'game-started' | 'game-stopped' | 'toast' | 'steam-changed' | 'saves-changed' | 'downloads-changed' | 'store-changed' | 'update-available' | 'update-progress' | 'ludusavi' | 'deps';
   gameId?: number;
   message?: string;
   progress?: number;
@@ -308,6 +314,8 @@ export interface Api {
   driveLogin(): Promise<{ ok: boolean; message?: string; status: CloudStatus }>;
   driveLogout(): Promise<CloudStatus>;
   testRemote(id: 'pasta' | 'gdrive'): Promise<{ ok: boolean; message?: string; status: CloudStatus }>;
+  /** Tenta de novo baixar as dependências que faltam. */
+  depsRetry(): Promise<CloudStatus>;
   backupAll(): Promise<{ done: number; withoutSave: number; errors: number }>;
   importLudusavi(): Promise<{ ok: boolean; message?: string }>;
   ludusaviStatus(): Promise<LudusaviStatus>;
