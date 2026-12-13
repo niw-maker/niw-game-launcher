@@ -1,0 +1,26 @@
+abas:
+
+instalados:
+
+Jogos Steam:
+  (subabas)
+    steam principal
+     biblioteca
+     instalados
+    steams do launcher
+     biblioteca
+     instalados
+     contas e login
+
+Jogos Repacks:
+  (subabas)
+  Instalados
+  Loja Repacks
+
+Configurações.
+
+
+
+obs: zerados, não zerados, n instalados, favoritos, viram tags q podem ser adicionados e filtrados em qualquer aba de biblioteca instalados, ou a loja.
+
+visual: sinto q ta com uma cara de app genérico quero algo mais gamer q passe essa sensação a cor azul eu n gosto pode ser um rosinha pra detelhes e em geral um dark mode, e tente deixar mais agradável algo bem game launcher q passe uma vibe que é hora de jogar algo

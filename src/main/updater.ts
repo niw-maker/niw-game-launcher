@@ -51,28 +51,30 @@ export async function downloadAndInstall(info: UpdateInfo, onProgress: (pct: num
 
   if (info.portable) {
     const target = portableExe()!;
-    // um .cmd espera este launcher fechar, troca o .exe e abre a versão nova
-    const script = join(dir, 'trocar.cmd');
-    // o .exe portátil é um desempacotador (processo pai) que só solta o arquivo depois que o app fecha:
-    // espera os dois processos e tenta mover por até 30 s
-    writeFileSync(script, [
-      '@echo off',
-      'chcp 65001 >nul',
-      ':espera',
-      `tasklist /FI "PID eq ${process.pid}" | find "${process.pid}" >nul && (timeout /t 1 /nobreak >nul & goto espera)`,
-      `tasklist /FI "PID eq ${process.ppid}" | find "${process.ppid}" >nul && (timeout /t 1 /nobreak >nul & goto espera)`,
-      'set /a tentativas=0',
-      ':mover',
-      `move /Y "${file}" "${target}" >nul 2>&1 && goto abrir`,
-      'set /a tentativas+=1',
-      'if %tentativas% GEQ 30 goto abrir',
-      'timeout /t 1 /nobreak >nul',
-      'goto mover',
-      ':abrir',
-      `start "" "${target}"`,
-      'del "%~f0"',
+    // Um PowerShell escondido espera este launcher fechar, troca o .exe e abre a versão nova.
+    // Só usa comandos internos do PowerShell: o .cmd antigo chamava tasklist/find/timeout, que abriam
+    // janelas de terminal piscando e chegaram a travar no "find".
+    // O .exe portátil é um desempacotador (processo pai) que só solta o arquivo depois que o app fecha:
+    // espera os dois processos e tenta mover por até 60 s.
+    const script = join(dir, 'trocar.ps1');
+    const q = (s: string) => `'${s.replace(/'/g, "''")}'`;
+    writeFileSync(script, '﻿' + [
+      `$ErrorActionPreference = 'SilentlyContinue'`,
+      `foreach ($id in @(${process.pid}, ${process.ppid})) { Wait-Process -Id $id -Timeout 120 }`,
+      `$ok = $false`,
+      `for ($i = 0; $i -lt 60 -and -not $ok; $i++) {`,
+      `  try { Move-Item -LiteralPath ${q(file)} -Destination ${q(target)} -Force -ErrorAction Stop; $ok = $true } catch { Start-Sleep -Seconds 1 }`,
+      `}`,
+      `Start-Process -FilePath ${q(target)}`,
+      `Remove-Item -LiteralPath ${q(join(dir, 'trocar.vbs'))} -Force`,
+      `Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force`,
     ].join('\r\n'), 'utf8');
-    spawn('cmd.exe', ['/c', script], { detached: true, stdio: 'ignore', windowsHide: true, cwd: dirname(target) }).unref();
+    // Quem abre o PowerShell é o wscript (sem janela), com a janela escondida (estilo 0):
+    // - um PowerShell filho comum morre junto com o launcher (o Node põe os filhos num "job" do Windows);
+    // - um PowerShell "desacoplado" fica sem console e sai sem rodar o script.
+    const vbs = join(dir, 'trocar.vbs');
+    writeFileSync(vbs, `CreateObject("WScript.Shell").Run "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""${script}""", 0, False\r\n`, 'utf8');
+    spawn('wscript.exe', ['//B', '//Nologo', vbs], { detached: true, stdio: 'ignore', windowsHide: true, cwd: dirname(target) }).unref();
   } else {
     // instalador NSIS: silencioso, na mesma pasta, e abre o launcher no fim
     spawn(file, ['/S', '--updated', '--force-run'], { detached: true, stdio: 'ignore' }).unref();
