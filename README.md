@@ -9,7 +9,31 @@ Launcher de jogos pessoal que junta tudo num lugar só:
 
 Feito para uso próprio, no lugar de Playnite + Ludusavi + rclone + TcNo + Hydra.
 
-## Estado atual (v0.5.0)
+## Estado atual (v0.6.0)
+
+### Rodada de ajustes do Lucas (v0.6.0)
+- **Visual novo:** barra lateral com ícones (lucide-react), tema escuro roxo→ciano, faixa "Continue jogando" e ícone de controle (`scripts/gerar-icone.ps1`).
+- **Loja com vitrine:**
+  - destaque, mais baixados da semana e em alta (catálogo do Hydra);
+  - mais vendidos (Steam);
+  - multiplayer e mais populares de todos os tempos (SteamSpy).
+  - Clicar num jogo abre as opções das suas fontes.
+- **Pasta de download = pasta da biblioteca** (escolhida entre as pastas vigiadas). Ao terminar, a biblioteca escaneia de novo.
+- **Real-Debrid e TorBox:** token da conta em Configurações. Cada opção da loja ganha o botão do serviço, que baixa o torrent/link nos servidores dele; o launcher puxa os links diretos.
+- **Nuvem simples:**
+  - **pasta de rede** (`\\niwzinn.local\AppData\niw-launcher-saves`, detectada sozinha);
+  - **Google Drive pelo rclone**: "Usar o login do Ludusavi" (copia só a seção do Drive do `%APPDATA%\rclone\rclone.conf`, sem alterar o original) ou "Entrar com o Google" (`rclone authorize drive`).
+  - O rclone usado é o da pasta do launcher antigo (`meu launcher jogos\rclone`) ou um `resources/bin/rclone.exe`.
+- **Steam em duas abas:**
+  - "Steam principal": os 532 jogos da conta, vindos do Playnite, com Instalar (`steam://install`) e Abrir;
+  - "Contas do launcher": a Steam própria com as contas compradas.
+- **Zerados do Playnite:** status, categoria ou tag "zerado". Zerados e favoritos não instalados entram na biblioteca como "não instalado".
+- **Playnite aberto:** os bancos ficam travados, então a importação lê o backup automático mais recente dele (`Playnite\Backup\*.zip`).
+- **Correções:**
+  - a janela da conta principal não fechava depois de "Confirmar";
+  - o app fechava o banco enquanto tarefas ainda o usavam, ficando invisível;
+  - os erros agora vão para `%APPDATA%\NiwGameLauncher\logs\main.log`.
+
 
 ### Torrent, atualização e atalhos (v0.5.0)
 - **Torrent embutido:** aria2c oficial 1.37.0, rodando escondido e controlado por JSON-RPC em 127.0.0.1 com segredo aleatório.

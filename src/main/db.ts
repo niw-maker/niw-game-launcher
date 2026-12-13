@@ -76,6 +76,13 @@ const MIGRATIONS: string[] = [
   // torrents pelo aria2 embutido
   `ALTER TABLE downloads ADD COLUMN kind TEXT;
    ALTER TABLE downloads ADD COLUMN gid TEXT;`,
+  // jogos da Steam principal (lista vinda do Playnite), para mostrar e instalar os que não estão no PC;
+  // reimporta o Playnite para trazer as tags "zerado"
+  `CREATE TABLE steam_owned (appid INTEGER PRIMARY KEY, name TEXT NOT NULL, family INTEGER NOT NULL DEFAULT 0, playnite_id TEXT, updated INTEGER);
+   DELETE FROM settings WHERE key = 'importV2';`,
+  // Real-Debrid/TorBox: subpasta (resultado com vários arquivos) e mensagem de andamento
+  `ALTER TABLE downloads ADD COLUMN subdir TEXT;
+   ALTER TABLE downloads ADD COLUMN note TEXT;`,
 ];
 
 export interface ImportedData {

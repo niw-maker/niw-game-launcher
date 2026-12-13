@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { DownloadItem, StoreGroup, StoreOption, StoreSource } from '@shared/types';
+import type { DebridInfo, DownloadItem, StoreGroup, StoreHomeItem, StoreOption, StoreSource } from '@shared/types';
+import { GameOptionsModal, OptionRow, StoreHome } from './StoreHome';
 import { api } from './format';
 
 type Tab = 'buscar' | 'downloads' | 'fontes';
@@ -51,13 +52,18 @@ export function StorePage({ onToast }: { onToast: (t: string) => void }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [newUrl, setNewUrl] = useState('');
   const [dlDir, setDlDir] = useState('');
+  const [dirChoices, setDirChoices] = useState<string[]>([]);
+  const [picked, setPicked] = useState<StoreHomeItem | null>(null);
+  const [debrid, setDebrid] = useState<{ realdebrid: DebridInfo; torbox: DebridInfo } | null>(null);
   const timer = useRef<number | undefined>(undefined);
 
   const loadDownloads = useCallback(async () => setDownloads(await api().downloads()), []);
   const loadSources = useCallback(async () => setSources(await api().storeSources()), []);
 
   useEffect(() => {
-    void loadSources(); void loadDownloads(); void api().downloadsDir().then(setDlDir);
+    void loadSources(); void loadDownloads();
+    void api().downloadDirChoices().then((c) => { setDlDir(c.current); setDirChoices(c.folders); });
+    void api().debridStatus().then(setDebrid);
     const off = api().onEvent((e) => {
       if (e.type === 'downloads-changed') void loadDownloads();
       if (e.type === 'store-changed') void loadSources();
@@ -73,7 +79,7 @@ export function StorePage({ onToast }: { onToast: (t: string) => void }) {
   }, [query]);
 
   const totalItems = sources.filter((s) => s.enabled).reduce((a, s) => a + s.itemCount, 0);
-  const active = downloads.filter((d) => ['baixando', 'na fila', 'extraindo', 'verificando'].includes(d.status)).length;
+  const active = downloads.filter((d) => ['baixando', 'na fila', 'preparando', 'extraindo', 'verificando'].includes(d.status)).length;
 
   const toggle = async (g: StoreGroup) => {
     const next = open === g.key ? null : g.key;
@@ -85,10 +91,10 @@ export function StorePage({ onToast }: { onToast: (t: string) => void }) {
     setHydra((h) => ({ ...h, [appId]: { loading: false, options: r.options, error: r.error } }));
   };
 
-  const download = async (o: StoreOption) => {
-    const r = await api().storeDownload({ title: o.title, source: o.source, uris: o.uris });
+  const download = async (o: StoreOption, via: 'direto' | 'realdebrid' | 'torbox' = 'direto') => {
+    const r = await api().storeDownload({ title: o.title, source: o.source, uris: o.uris }, via);
     onToast(r.message ?? (r.ok ? 'Ok' : 'Falhou'));
-    if (r.ok && !r.external) setTab('downloads');
+    if (r.ok && !r.external) { setPicked(null); setTab('downloads'); }
   };
 
   return (
@@ -113,6 +119,7 @@ export function StorePage({ onToast }: { onToast: (t: string) => void }) {
               }}>{busy === 'hydra' ? 'Importando e baixando as fontes…' : 'Importar as fontes do Hydra'}</button>
             </div>
           )}
+          {sources.length > 0 && query.trim().length < 2 && <StoreHome onPick={setPicked} />}
           {groups.map((g) => {
             const h = g.appId ? hydra[g.appId] : undefined;
             const opts = [...(h?.options ?? []), ...g.options];
@@ -133,15 +140,7 @@ export function StorePage({ onToast }: { onToast: (t: string) => void }) {
               {open === g.key && (
                 <div className="store-options">
                   {h?.error && <div className="store-option warn small">{h.error}</div>}
-                  {opts.map((o) => (
-                    <div key={o.id} className="store-option">
-                      <div className="grow">
-                        <div>{o.title}</div>
-                        <div className="muted small">{o.password ? `senha: ${o.password} · ` : ''}{o.source} · {o.fileSize ?? 'tamanho ?'} · {o.uploadDate ? new Date(o.uploadDate).toLocaleDateString('pt-BR') : 'data ?'} · {o.uris.length} {o.uris.length === 1 ? 'link' : 'links'}</div>
-                      </div>
-                      <button className="primary" onClick={() => download(o)}>Baixar</button>
-                    </div>
-                  ))}
+                  {opts.map((o) => <OptionRow key={o.id} o={o} debrid={debrid} onDownload={download} />)}
                 </div>
               )}
             </div>
@@ -151,9 +150,18 @@ export function StorePage({ onToast }: { onToast: (t: string) => void }) {
         </div>
       )}
 
+      {picked && <GameOptionsModal item={picked} debrid={debrid} onClose={() => setPicked(null)} onDownload={download} />}
+
       {tab === 'downloads' && (
         <div className="store-body">
-          <div className="row dl-dir"><span className="muted">Pasta:</span> <span className="path">{dlDir}</span> <button onClick={async () => setDlDir(await api().setDownloadsDir())}>Trocar</button></div>
+          <div className="row dl-dir">
+            <span className="muted">Baixar em:</span>
+            <select value={dlDir} onChange={async (e) => setDlDir(e.target.value === '__outra' ? await api().setDownloadsDir() : await api().setDownloadsDirTo(e.target.value))}>
+              {[...new Set([dlDir, ...dirChoices])].map((d) => <option key={d} value={d}>{d}{dirChoices.includes(d) ? ' (pasta da biblioteca)' : ''}</option>)}
+              <option value="__outra">Outra pasta…</option>
+            </select>
+          </div>
+          <p className="muted small">Baixando numa pasta da biblioteca, o jogo aparece sozinho na biblioteca quando termina (ou depois de instalar).</p>
           {!downloads.length && <div className="empty">Nenhum download.</div>}
           {downloads.map((d) => {
             const pct = d.total ? Math.min(100, (d.done / d.total) * 100) : 0;
@@ -168,7 +176,7 @@ export function StorePage({ onToast }: { onToast: (t: string) => void }) {
                   <div><b>{d.title}</b></div>
                   <div className="bar-track"><div className={`bar-fill ${d.status === 'erro' ? 'err' : ''}`} style={{ width: `${d.status === 'concluído' ? 100 : pct}%` }} /></div>
                   <div className="muted small">
-                    {d.status}{d.status === 'baixando' ? ` · ${bytes(d.done)} de ${bytes(d.total)} · ${bytes(d.speed)}/s · falta ${eta(d)}` : d.total ? ` · ${bytes(d.total)}` : ''} · {d.source}
+                    {d.note ? `${d.note} · ` : ''}{d.status}{d.status === 'baixando' ? ` · ${bytes(d.done)} de ${bytes(d.total)} · ${bytes(d.speed)}/s · falta ${eta(d)}` : d.total ? ` · ${bytes(d.total)}` : ''} · {d.source}
                   </div>
                   {d.error && <div className="warn small">{d.error}</div>}
                 </div>

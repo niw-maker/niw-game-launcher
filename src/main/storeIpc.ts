@@ -1,5 +1,5 @@
 // Loja de repacks (fontes do Hydra) e downloads: canais IPC.
-import { app, dialog, ipcMain, shell, type BrowserWindow } from 'electron';
+import { app, dialog, ipcMain, safeStorage, shell, type BrowserWindow } from 'electron';
 import { join } from 'node:path';
 import type { Db } from './db';
 import { Downloader } from './store/downloader';
@@ -7,15 +7,30 @@ import { Aria2 } from './store/aria2';
 import { StoreSources } from './store/sources';
 import { searchSteamStore } from './metadata/steamStore';
 import { normalizeName } from './library/names';
+import { loadStoreHome } from './store/home';
+import { checkAccount, type DebridId } from './store/debrid';
 import type { StoreGroup, StoreOption } from '@shared/types';
 
 export function setupStore(db: Db, getWin: () => BrowserWindow | null, send: (type: 'downloads-changed' | 'store-changed' | 'toast', message?: string) => void) {
   const sources = new StoreSources(db);
-  // NIWGL_DOWNLOADS: pasta de downloads alternativa (testes)
-  const dir = () => process.env.NIWGL_DOWNLOADS || db.getSetting<string>('downloadsDir', join(app.getPath('downloads'), 'NiwGameLauncher'));
+  // a loja baixa direto numa pasta vigiada da biblioteca, para o jogo aparecer sozinho depois de baixado/instalado
+  // (NIWGL_DOWNLOADS: pasta alternativa nos testes)
+  const watched = () => db.getSetting<string[]>('watchedFolders', []);
+  const dir = () => process.env.NIWGL_DOWNLOADS || db.getSetting<string | null>('downloadsDir', null) || watched()[0] || join(app.getPath('downloads'), 'NiwGameLauncher');
   const aria2Exe = app.isPackaged ? join(process.resourcesPath, 'bin', 'aria2c.exe') : join(app.getAppPath(), 'resources', 'bin', 'aria2c.exe');
   const aria2 = new Aria2(aria2Exe, join(app.getPath('userData'), 'torrents.session'), dir);
-  const downloader = new Downloader(db, dir, aria2);
+  // tokens do Real-Debrid/TorBox guardados criptografados pelo Windows (safeStorage)
+  const debridToken = (s: DebridId): string | null => {
+    const enc = db.getSetting<string | null>(`debrid.${s}`, null);
+    if (!enc) return null;
+    try { return safeStorage.decryptString(Buffer.from(enc, 'base64')); } catch { return null; }
+  };
+  const debridInfo = async (s: DebridId) => {
+    const t = debridToken(s);
+    if (!t) return { configured: false, ok: false };
+    return { configured: true, ...(await checkAccount(s, t)) };
+  };
+  const downloader = new Downloader(db, dir, aria2, debridToken);
 
   let pendingEmit: NodeJS.Timeout | null = null;
   downloader.on('changed', () => {
@@ -57,11 +72,24 @@ export function setupStore(db: Db, getWin: () => BrowserWindow | null, send: (ty
     }
     return out;
   });
+  ipcMain.handle('store:home', async () => { try { return await loadStoreHome(sources.hydraApi()); } catch { return []; } });
+  ipcMain.handle('downloads:dirChoices', () => ({ current: dir(), folders: watched() }));
+  ipcMain.handle('downloads:setDirTo', (_e, p: string) => { db.setSetting('downloadsDir', p); return dir(); });
   ipcMain.handle('store:options', async (_e, appId: number) => {
     try { return { options: await sources.hydraOptions(appId) }; } catch (e: any) { return { options: [], error: String(e?.message ?? e) }; }
   });
-  ipcMain.handle('store:download', async (_e, item: Pick<StoreOption, 'title' | 'source' | 'uris'>) => {
+  ipcMain.handle('debrid:status', async () => ({ realdebrid: await debridInfo('realdebrid'), torbox: await debridInfo('torbox') }));
+  ipcMain.handle('debrid:setToken', async (_e, s: DebridId, token: string | null) => {
+    if (!token) { db.setSetting(`debrid.${s}`, null); return { configured: false, ok: false }; }
+    const acc = await checkAccount(s, token.trim());
+    if (acc.ok) db.setSetting(`debrid.${s}`, safeStorage.encryptString(token.trim()).toString('base64'));
+    return { configured: acc.ok, ...acc };
+  });
+  ipcMain.handle('store:download', async (_e, item: Pick<StoreOption, 'title' | 'source' | 'uris'>, via: 'direto' | DebridId = 'direto') => {
     if (!item?.uris?.length) return { ok: false, message: 'Esta opção não tem links' };
+    if (via !== 'direto') {
+      try { downloader.addDebrid(item.title, item.source, item.uris, via); return { ok: true, message: `Enviado para o ${via === 'realdebrid' ? 'Real-Debrid' : 'TorBox'}` }; } catch (e: any) { return { ok: false, message: String(e?.message ?? e) }; }
+    }
     const r = await downloader.add(item.title, item.source, item.uris);
     if (r.id) return { ok: true, message: 'Adicionado aos downloads' };
     if (r.external) {

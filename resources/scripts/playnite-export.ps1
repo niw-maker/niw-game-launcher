@@ -9,14 +9,38 @@ $tmp = Join-Path $env:TEMP ("niwgl-playnite-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $tmp | Out-Null
 try {
   Add-Type -Path (Join-Path $PlayniteDir 'LiteDB.dll')
-  function Read-Collection([string]$name) {
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  # Com o Playnite aberto os .db ficam travados: usa então o backup automático mais recente dele.
+  $script:usouBackup = $false
+  $backupDir = Join-Path $tmp 'backup'
+  function Get-DbCopy([string]$name) {
     $src = Join-Path $PlayniteDir "library\$name.db"
-    if (-not (Test-Path $src)) { return @() }
     $dst = Join-Path $tmp "$name.db"
-    Copy-Item $src $dst
+    if (Test-Path $src) {
+      try {
+        $in = [System.IO.File]::Open($src, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]'ReadWrite, Delete')
+        $out = [System.IO.File]::Create($dst)
+        try { $in.CopyTo($out) } finally { $in.Close(); $out.Close() }
+        return $dst
+      } catch { }
+    }
+    if (-not (Test-Path $backupDir)) {
+      $zip = Get-ChildItem (Join-Path $PlayniteDir 'Backup') -Filter 'PlayniteBackup-*.zip' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+      if (-not $zip) { throw "O Playnite está aberto e não há backup dele para ler. Feche o Playnite e tente de novo." }
+      [System.IO.Compression.ZipFile]::ExtractToDirectory($zip.FullName, $backupDir)
+      $script:usouBackup = $zip.Name
+    }
+    $b = Join-Path $backupDir "library\$name.db"
+    if (Test-Path $b) { return $b }
+    return $null
+  }
+  function Read-Collection([string]$name) {
+    $dst = Get-DbCopy $name
+    if (-not $dst) { return @() }
     $db = New-Object LiteDB.LiteDatabase("Filename=$dst;Mode=ReadOnly")
     try {
       $first = @($db.GetCollectionNames())[0]
+      if (-not $first) { return ,@() } # banco vazio (ex.: nenhuma categoria criada)
       $coll = $db.GetCollection($first)
       $list = @()
       foreach ($d in $coll.FindAll()) { $list += ,$d }
@@ -31,6 +55,17 @@ try {
   foreach ($s in (Read-Collection 'completionstatuses')) { $statuses[$s['_id'].AsGuid.ToString()] = $s['Name'].AsString }
   $sources = @{}
   foreach ($s in (Read-Collection 'sources')) { $sources[$s['_id'].AsGuid.ToString()] = $s['Name'].AsString }
+  $categories = @{}
+  foreach ($s in (Read-Collection 'categories')) { $categories[$s['_id'].AsGuid.ToString()] = $s['Name'].AsString }
+  $tags = @{}
+  foreach ($s in (Read-Collection 'tags')) { $tags[$s['_id'].AsGuid.ToString()] = $s['Name'].AsString }
+  function Get-Names($doc, [string]$key, $map) {
+    $out = @()
+    if ($doc.ContainsKey($key) -and $doc[$key].IsArray) {
+      foreach ($v in $doc[$key].AsArray) { $n = $map[$v.AsGuid.ToString()]; if ($n) { $out += $n } }
+    }
+    return ,$out
+  }
 
   $games = @()
   foreach ($g in (Read-Collection 'games')) {
@@ -64,6 +99,8 @@ try {
       favorite = $(if ($g.ContainsKey('Favorite')) { $g['Favorite'].AsBoolean } else { $false })
       hidden = $(if ($g.ContainsKey('Hidden')) { $g['Hidden'].AsBoolean } else { $false })
       completionStatus = $(if ($statusId) { $statuses[$statusId] } else { $null })
+      categories = (Get-Names $g 'CategoryIds' $categories)
+      tags = (Get-Names $g 'TagIds' $tags)
       lastActivity = $lastActivity
       coverImage = (Get-Str $g 'CoverImage')
       backgroundImage = (Get-Str $g 'BackgroundImage')
@@ -71,7 +108,7 @@ try {
       action = $action
     }
   }
-  $json = ConvertTo-Json -InputObject @($games) -Depth 6 -Compress
+  $json = ConvertTo-Json -InputObject ([ordered]@{ fromBackup = $script:usouBackup; categories = @($categories.Values); games = @($games) }) -Depth 7 -Compress
   [System.IO.File]::WriteAllText($OutFile, $json, (New-Object System.Text.UTF8Encoding($false)))
 } finally {
   Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue

@@ -83,8 +83,9 @@ export interface SaveInfo {
 }
 
 export interface CloudStatus {
-  sftp: { host: string; port: number; user: string; dir: string; enabled: boolean; publicKey: string; configured: boolean };
-  drive: { clientId: string; hasSecret: boolean; connected: boolean };
+  /** Pasta (local ou de rede) onde os saves são copiados. */
+  folder: { path: string | null; suggested: string | null };
+  drive: { connected: boolean; rcloneFound: boolean; ludusaviLoginFound: boolean };
 }
 
 export interface StoreSource {
@@ -120,11 +121,33 @@ export interface StoreGroup {
   image?: string | null;
 }
 
+export interface StoreHomeItem {
+  appId: number;
+  name: string;
+  cover: string | null;
+  header: string | null;
+  hero: string | null;
+  description: string | null;
+  genres: string[];
+}
+
+export interface StoreHomeSection {
+  id: string;
+  title: string;
+  items: StoreHomeItem[];
+}
+
+export interface DebridInfo { configured: boolean; ok: boolean; user?: string; premium?: boolean; expires?: string | null; error?: string }
+
 export interface DownloadItem {
   id: number;
   title: string;
   source: string;
-  status: 'na fila' | 'baixando' | 'pausado' | 'extraindo' | 'verificando' | 'concluído' | 'erro';
+  status: 'na fila' | 'preparando' | 'baixando' | 'pausado' | 'extraindo' | 'verificando' | 'concluído' | 'erro';
+  /** Andamento no Real-Debrid/TorBox (ex.: "Real-Debrid baixando o torrent: 40%"). */
+  note: string | null;
+  /** 'http', 'torrent' ou 'debrid'. */
+  kind: string;
   error: string | null;
   file: string | null;
   total: number | null;
@@ -174,6 +197,15 @@ export interface SteamAccountInfo {
   games: number;
 }
 
+export interface SteamOwnedGame {
+  appId: number;
+  name: string;
+  family: boolean;
+  installed: boolean;
+  gameId: number | null;
+  playtimeSeconds: number;
+}
+
 export interface SteamStatus {
   mainSteamPath: string | null;
   mainAccount: string | null;
@@ -198,6 +230,8 @@ export interface Api {
   getGame(id: number): Promise<Game | null>;
   updateGame(id: number, patch: Partial<Pick<Game, 'name' | 'exePath' | 'args' | 'workDir' | 'favorite' | 'completed' | 'hidden' | 'trackPlaytime' | 'playtimeManual'>>): Promise<Game | null>;
   setMainSteamAccount(steamId64: string): Promise<SteamStatus>;
+  steamOwned(): Promise<SteamOwnedGame[]>;
+  steamInstall(appId: number): Promise<void>;
   removeGame(id: number): Promise<void>;
   addGameManual(exePath: string): Promise<Game | null>;
   pickExe(): Promise<string | null>;
@@ -225,10 +259,12 @@ export interface Api {
   addSavePath(id: number): Promise<SaveInfo | null>;
   removeSavePath(id: number, path: string): Promise<SaveInfo>;
   cloudStatus(): Promise<CloudStatus>;
-  setCloud(patch: { sftpHost?: string; sftpPort?: number; sftpUser?: string; sftpDir?: string; sftpEnabled?: boolean; googleClientId?: string; googleClientSecret?: string }): Promise<CloudStatus>;
-  connectDrive(): Promise<{ ok: boolean; message?: string }>;
-  disconnectDrive(): Promise<CloudStatus>;
-  testRemote(id: 'niwzinn' | 'gdrive'): Promise<{ ok: boolean; message: string }>;
+  /** null = desligar; '' = escolher a pasta numa janela. */
+  setCloudFolder(path: string | null): Promise<CloudStatus>;
+  driveUseLudusavi(): Promise<{ ok: boolean; message?: string; status: CloudStatus }>;
+  driveLogin(): Promise<{ ok: boolean; message?: string; status: CloudStatus }>;
+  driveLogout(): Promise<CloudStatus>;
+  testRemote(id: 'pasta' | 'gdrive'): Promise<{ ok: boolean; message?: string; status: CloudStatus }>;
   backupAll(): Promise<{ done: number; withoutSave: number; errors: number }>;
   storeSources(): Promise<StoreSource[]>;
   storeAddSource(url: string): Promise<StoreSource[]>;
@@ -238,7 +274,13 @@ export interface Api {
   storeRefresh(): Promise<StoreSource[]>;
   storeSearch(query: string): Promise<StoreGroup[]>;
   storeOptions(appId: number): Promise<{ options: StoreOption[]; error?: string }>;
-  storeDownload(option: Pick<StoreOption, 'title' | 'source' | 'uris'>): Promise<{ ok: boolean; message?: string; external?: boolean }>;
+  storeHome(): Promise<StoreHomeSection[]>;
+  /** Pastas onde a loja pode baixar (as pastas vigiadas da biblioteca + a atual). */
+  downloadDirChoices(): Promise<{ current: string; folders: string[] }>;
+  setDownloadsDirTo(path: string): Promise<string>;
+  storeDownload(option: Pick<StoreOption, 'title' | 'source' | 'uris'>, via?: 'direto' | 'realdebrid' | 'torbox'): Promise<{ ok: boolean; message?: string; external?: boolean }>;
+  debridStatus(): Promise<{ realdebrid: DebridInfo; torbox: DebridInfo }>;
+  setDebridToken(service: 'realdebrid' | 'torbox', token: string | null): Promise<DebridInfo>;
   downloads(): Promise<DownloadItem[]>;
   downloadAction(id: number, action: 'pausar' | 'continuar' | 'remover' | 'apagar' | 'instalar' | 'pasta'): Promise<{ ok: boolean; message?: string }>;
   downloadsDir(): Promise<string>;

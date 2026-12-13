@@ -56,7 +56,9 @@ export function GameDetail({ game, onBack, onChanged, onToast }: Props) {
       </div>
 
       <div className="action-bar">
-        <button className="play" disabled={game.running} onClick={() => launch(false)}>{game.running ? '● Jogando' : extraAccount && acc?.inOwnSteam ? '▶ Jogar (offline)' : '▶ Jogar'}</button>
+        {game.missing && game.source === 'steam' && game.steamAppId
+          ? <button className="play" onClick={async () => { await api().steamInstall(game.steamAppId!); onToast('Pedido enviado à Steam. Quando terminar, o jogo aparece como instalado.'); }}>⤓ Instalar pela Steam</button>
+          : <button className="play" disabled={game.running} onClick={() => launch(false)}>{game.running ? '● Jogando' : extraAccount && acc?.inOwnSteam ? '▶ Jogar (offline)' : '▶ Jogar'}</button>}
         {extraAccount && acc?.inOwnSteam && !game.running && <button title="Abre a Steam online nesta conta, por exemplo para renovar o Denuvo" onClick={() => launch(true)}>Abrir online</button>}
         <div className="stat"><span>Tempo de jogo</span><b>{formatHours(game.playtimeSeconds)}</b></div>
         <div className="stat"><span>Últimas 2 semanas</span><b>{formatHours(game.recentSeconds)}</b></div>

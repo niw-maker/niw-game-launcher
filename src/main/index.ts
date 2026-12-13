@@ -14,6 +14,7 @@ import { AccountLauncher } from './steam/accountLauncher';
 import { SteamService } from './steam/steamService';
 import { setupSaves } from './savesIpc';
 import { setupStore } from './storeIpc';
+import { initLog, write as logWrite } from './log';
 import { checkForUpdate, createShortcuts, downloadAndInstall, portableExe } from './updater';
 import type { UpdateInfo } from '@shared/types';
 
@@ -31,6 +32,7 @@ if (!app.requestSingleInstanceLock()) {
 protocol.registerSchemesAsPrivileged([{ scheme: 'niwimg', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 
 const DATA = app.getPath('userData');
+initLog(join(DATA, 'logs'));
 const IMAGES = join(DATA, 'imagens');
 mkdirSync(IMAGES, { recursive: true });
 const SCRIPTS = app.isPackaged ? join(process.resourcesPath, 'scripts') : join(app.getAppPath(), 'resources', 'scripts');
@@ -192,6 +194,25 @@ function registerIpc() {
     return withRunning(db.getGame(id));
   });
   ipcMain.handle('steam:status', () => steam.status());
+  // jogos da conta principal (lista do Playnite) + os instalados, com horas
+  ipcMain.handle('steam:owned', () => {
+    const games = db.listGames().filter((g) => g.source === 'steam' && g.steamAppId != null);
+    const main = library.mainSteamAccount();
+    const byApp = new Map(games.map((g) => [g.steamAppId!, g]));
+    const owned = db.sql.prepare('SELECT * FROM steam_owned ORDER BY name COLLATE NOCASE').all() as any[];
+    const out = owned.map((o) => {
+      const g = byApp.get(Number(o.appid));
+      return { appId: Number(o.appid), name: String(o.name), family: !!o.family, installed: !!g && !g.missing, gameId: g?.id ?? null, playtimeSeconds: g?.playtimeSeconds ?? 0 };
+    });
+    // instalados da conta principal que não estavam na lista do Playnite
+    for (const g of games) {
+      if (out.some((o) => o.appId === g.steamAppId)) continue;
+      if (main && g.steamOwner && g.steamOwner !== main) continue;
+      out.push({ appId: g.steamAppId!, name: g.name, family: false, installed: !g.missing, gameId: g.id, playtimeSeconds: g.playtimeSeconds });
+    }
+    return out.sort((a, b) => Number(b.installed) - Number(a.installed) || a.name.localeCompare(b.name, 'pt-BR'));
+  });
+  ipcMain.handle('steam:install', async (_e, appId: number) => { await shell.openExternal(`steam://install/${appId}`); });
   ipcMain.handle('steam:setMain', (_e, id: string) => {
     db.setSetting('mainSteamAccount', id);
     library.recomputeAll();
@@ -290,8 +311,10 @@ app.whenReady().then(async () => {
     return net.fetch(pathToFileURL(p).toString());
   });
   registerIpc();
-  savesApi = setupSaves(db, DATA, () => [library.steamPath(), accounts.own.dir].filter((x): x is string => !!x), () => win);
+  savesApi = setupSaves(db, DATA, () => [library.steamPath(), accounts.own.dir].filter((x): x is string => !!x), () => win, app.isPackaged ? join(process.resourcesPath, 'bin') : join(app.getAppPath(), 'resources', 'bin'));
   storeApi = setupStore(db, () => win, (type, message) => send({ type, message }));
+  // download terminado numa pasta vigiada: escaneia para o jogo aparecer na biblioteca
+  storeApi.downloader.on('done', () => setTimeout(() => { library.rescan(); tracker.rebuildIndex(); }, 3000));
   savesApi.saves.on('toast', (m: string) => send({ type: 'toast', message: m }));
   savesApi.saves.on('changed', (id: number) => send({ type: 'saves-changed', gameId: id }));
   createWindow();
@@ -382,8 +405,8 @@ async function runSnapshots(dir: string) {
     if (kind === 'biblioteca') { await js(`document.querySelector('.sidebar nav button')?.click()`); }
     if (kind === 'filtro') { await js(`[...document.querySelectorAll('.sidebar nav button')].find(b => b.textContent.includes(${JSON.stringify(arg)}))?.click()`); }
     if (kind === 'jogo') { await js(`[...document.querySelectorAll('.card')].find(c => c.title.includes(${JSON.stringify(arg)}))?.click()`); }
-    if (kind === 'config') { await js(`[...document.querySelectorAll('.settings-btn')].find(b => b.textContent.includes('Configura'))?.click()`); }
-    if (kind === 'botao') { await js(`[...document.querySelectorAll('button')].find(b => b.textContent.includes(${JSON.stringify(arg)}))?.click()`); }
+    if (kind === 'config') { await js(`[...document.querySelectorAll('.sidebar button')].find(b => b.textContent.includes('Configura'))?.click()`); }
+    if (kind === 'botao') { await js(`(() => { const bs = [...document.querySelectorAll('button')]; (bs.find(b => b.textContent.trim() === ${JSON.stringify(arg)}) ?? bs.find(b => b.textContent.includes(${JSON.stringify(arg)})))?.click(); })()`); }
     if (kind === 'digitar') { await js(`(() => { const i = document.querySelector('input.search'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, ${JSON.stringify('${arg}')}); i.dispatchEvent(new Event('input', { bubbles: true })); })()`.replace('${arg}', arg)); }
     if (kind === 'abrir') { await js(`document.querySelector('.store-head')?.click()`); }
     if (kind === 'esperar') { await wait(Number(arg) || 0); }
@@ -405,5 +428,7 @@ app.on('before-quit', () => {
   watcher.stop();
   library.stopWatching();
   tracker.closeAll();
-  db.close();
+  // o banco não é fechado aqui: tarefas em segundo plano ainda podem usá-lo até o processo sair
+  // (o SQLite em modo WAL fica íntegro mesmo assim)
+  logWrite('FIM', ['saindo']);
 });

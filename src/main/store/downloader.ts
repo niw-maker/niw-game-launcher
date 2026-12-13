@@ -9,6 +9,7 @@ import { promisify } from 'node:util';
 import type { DownloadItem } from '@shared/types';
 import type { Db } from '../db';
 import type { Aria2 } from './aria2';
+import { resolveWithDebrid, type DebridId } from './debrid';
 
 const run = promisify(execFile);
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Safari/537.36';
@@ -66,11 +67,11 @@ export class Downloader extends EventEmitter {
   private torrentSpeed = new Map<number, number>();
   private poller: NodeJS.Timeout | null = null;
 
-  constructor(private db: Db, private dir: () => string, private aria2: Aria2 | null = null) {
+  constructor(private db: Db, private dir: () => string, private aria2: Aria2 | null = null, private debridToken: (s: DebridId) => string | null = () => null) {
     super();
     // downloads HTTP que estavam baixando quando o launcher fechou voltam para a fila
     // (os torrents continuam pela sessão salva do aria2)
-    db.sql.prepare(`UPDATE downloads SET status = 'na fila' WHERE status = 'baixando' AND COALESCE(kind, 'http') = 'http'`).run();
+    db.sql.prepare(`UPDATE downloads SET status = 'na fila' WHERE status IN ('baixando', 'preparando') AND COALESCE(kind, 'http') IN ('http', 'debrid')`).run();
     if (this.aria2) this.poller = setInterval(() => void this.pollTorrents(), 1000);
   }
 
@@ -126,6 +127,7 @@ export class Downloader extends EventEmitter {
     return (this.db.sql.prepare('SELECT * FROM downloads ORDER BY id DESC').all() as any[]).map((r) => ({
       id: Number(r.id), title: String(r.title), source: String(r.source ?? ''), status: r.status, error: r.error ?? null,
       file: r.file ?? null, total: r.total == null ? null : Number(r.total), done: Number(r.done ?? 0),
+      note: r.note ?? null, kind: r.kind ?? 'http',
       speed: this.live.get(Number(r.id))?.speed ?? this.torrentSpeed.get(Number(r.id)) ?? 0, createdAt: Number(r.created), extractedDir: r.extracted_dir ?? null,
     }));
   }
@@ -161,6 +163,18 @@ export class Downloader extends EventEmitter {
     return { external: firstExternal ?? { kind: 'externo', url: sorted[0], reason: 'nenhum link pôde ser resolvido' } };
   }
 
+  /** Baixa pelo Real-Debrid/TorBox: prefere o magnet; senão o link de site. */
+  addDebrid(title: string, source: string, uris: string[], service: DebridId): number {
+    if (!this.debridToken(service)) throw new Error('Cole o token da conta em Configurações → Real-Debrid e TorBox');
+    const uri = uris.find((u) => /^magnet:/i.test(u)) ?? uris.find((u) => /^https?:/i.test(u));
+    if (!uri) throw new Error('Esta opção não tem link que o serviço aceite');
+    const id = Number(this.db.sql.prepare(`INSERT INTO downloads(title, source, uri, status, done, created, kind, gid) VALUES(?, ?, ?, 'na fila', 0, ?, 'debrid', ?)`)
+      .run(title, source, uri, Date.now(), service).lastInsertRowid);
+    this.emit('changed');
+    this.pump();
+    return id;
+  }
+
   pump() {
     const running = this.live.size;
     if (running >= MAX_PARALLEL) return;
@@ -171,7 +185,7 @@ export class Downloader extends EventEmitter {
   pause(id: number) {
     const r = this.row(id);
     const st = r?.status;
-    if (st !== 'baixando' && st !== 'na fila') return; // já terminou ou parou
+    if (st !== 'baixando' && st !== 'na fila' && st !== 'preparando') return; // já terminou ou parou
     if (r.kind === 'torrent') { void this.aria2?.pause(String(r.gid)).catch(() => undefined); this.torrentSpeed.delete(id); }
     this.live.get(id)?.controller.abort();
     this.set(id, { status: 'pausado' });
@@ -218,13 +232,31 @@ export class Downloader extends EventEmitter {
     this.live.set(id, live);
     this.set(id, { status: 'baixando', error: null });
     try {
+      // Real-Debrid/TorBox: primeiro o serviço baixa nos servidores dele e devolve os links diretos
+      if (r.kind === 'debrid' && !r.url) {
+        const service = String(r.gid) as DebridId;
+        const token = this.debridToken(service);
+        if (!token) throw new Error('token do serviço não configurado');
+        this.set(id, { status: 'preparando', note: 'enviando para o serviço…' });
+        const urls = await resolveWithDebrid(service, token, String(r.uri), (note) => this.set(id, { note }), controller.signal);
+        if (!urls.length) throw new Error('o serviço não devolveu nenhum arquivo');
+        // vários arquivos: todos numa subpasta com o nome do jogo, um download por arquivo
+        const subdir = urls.length > 1 ? fileNameFrom(null, 'x://x/' + encodeURIComponent(String(r.title))) : null;
+        this.db.sql.prepare('UPDATE downloads SET url = ?, subdir = ?, note = NULL, status = ? WHERE id = ?').run(urls[0], subdir, 'baixando', id);
+        urls.slice(1).forEach((u, i) => {
+          this.db.sql.prepare(`INSERT INTO downloads(title, source, uri, url, status, done, created, kind, subdir) VALUES(?, ?, ?, ?, 'na fila', 0, ?, 'http', ?)`)
+            .run(`${r.title} (parte ${i + 2}/${urls.length})`, r.source, u, u, Date.now(), subdir);
+        });
+        r.url = urls[0];
+        r.subdir = subdir;
+      }
       let url = String(r.url);
       // links do MediaFire expiram: resolve de novo a cada tentativa
       if (/mediafire\.com\/file\//i.test(String(r.uri))) {
         const res = await resolveUri(String(r.uri));
         if (res.kind === 'http') url = res.url;
       }
-      const dir = this.dir();
+      const dir = r.subdir ? join(this.dir(), String(r.subdir)) : this.dir();
       mkdirSync(dir, { recursive: true });
       let file: string | null = r.file ?? null;
       const have = file && existsSync(file + '.part') ? statSync(file + '.part').size : 0;

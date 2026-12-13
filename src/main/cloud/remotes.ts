@@ -9,7 +9,7 @@ import { utils as sshUtils } from 'ssh2';
 export interface RemoteFile { name: string; size: number }
 
 export interface Remote {
-  id: 'niwzinn' | 'gdrive';
+  id: string;
   label: string;
   configured(): boolean;
   list(gameDir: string): Promise<RemoteFile[]>;

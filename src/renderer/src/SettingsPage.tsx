@@ -3,6 +3,7 @@ import type { ImportResult, Settings } from '@shared/types';
 import { api } from './format';
 import { CloudSettings } from './CloudSettings';
 import { UpdateSection } from './UpdateSection';
+import { DebridSettings } from './DebridSettings';
 
 export function SettingsPage({ onToast, onChanged }: { onToast: (t: string) => void; onChanged: () => void }) {
   const [s, setS] = useState<Settings | null>(null);
@@ -46,6 +47,8 @@ export function SettingsPage({ onToast, onChanged }: { onToast: (t: string) => v
       </section>
 
       <CloudSettings onToast={onToast} />
+
+      <DebridSettings onToast={onToast} />
 
       <section>
         <h2>Iniciar com o Windows</h2>

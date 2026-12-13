@@ -6,6 +6,7 @@ import { api } from './format';
 export function MainAccountModal({ onDone }: { onDone: () => void }) {
   const [st, setSt] = useState<SteamStatus | null>(null);
   const [pick, setPick] = useState('');
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     void api().steamStatus().then((s) => {
@@ -32,7 +33,14 @@ export function MainAccountModal({ onDone }: { onDone: () => void }) {
           ))}
         </div>
         <div className="row" style={{ marginTop: 14 }}>
-          <button className="primary" disabled={!pick} onClick={async () => { await api().setMainSteamAccount(pick); onDone(); }}>Confirmar</button>
+          <button className="primary" disabled={!pick || saving} onClick={async () => {
+            setSaving(true);
+            try {
+              // fecha a janela com o estado novo (antes ela continuava aberta depois de confirmar)
+              setSt(await api().setMainSteamAccount(pick));
+              onDone();
+            } finally { setSaving(false); }
+          }}>{saving ? 'Salvando…' : 'Confirmar'}</button>
         </div>
       </div>
     </div>

@@ -1,69 +1,43 @@
 // Saves e nuvem: monta o motor, os destinos e os canais IPC.
-import { app, dialog, ipcMain, safeStorage, shell, type BrowserWindow } from 'electron';
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+// Nuvem simples: uma pasta (inclusive de rede, como \\niwzinn.local\AppData\...) e o Google Drive pelo rclone
+// (login de um clique ou reaproveitando o login que o Ludusavi já fez).
+import { app, dialog, ipcMain, type BrowserWindow } from 'electron';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { CloudStatus } from '@shared/types';
 import type { Db } from './db';
-import { DriveRemote, ensureSshKey, SftpRemote } from './cloud/remotes';
+import { findRclone, FolderRemote, RcloneDriveRemote } from './cloud/simpleRemotes';
 import { SaveService, type ConflictChoice } from './saves/engine';
 import { ManifestStore } from './saves/manifest';
 
-export interface CloudSettings {
-  sftpHost: string;
-  sftpPort: number;
-  sftpUser: string;
-  sftpDir: string;
-  sftpEnabled: boolean;
-  googleClientId: string;
-  googleClientSecret: string;
-}
+/** Pasta do servidor do Lucas, vista pela rede do Windows (Samba do CasaOS). */
+const DEFAULT_SERVER_PARENT = '\\\\niwzinn.local\\AppData';
+const LUDUSAVI_RCLONE_CONF = join(process.env.APPDATA ?? '', 'rclone', 'rclone.conf');
 
-const CLOUD_DEFAULTS: CloudSettings = {
-  sftpHost: 'niwzinn.local',
-  sftpPort: 22,
-  sftpUser: 'niw',
-  sftpDir: 'niw-launcher-saves',
-  sftpEnabled: true,
-  googleClientId: '',
-  googleClientSecret: '',
-};
-
-export function setupSaves(db: Db, dataDir: string, storeRoots: () => string[], getWin: () => BrowserWindow | null) {
-  const cloud = (): CloudSettings => ({ ...CLOUD_DEFAULTS, ...db.getSetting<Partial<CloudSettings>>('nuvem', {}) });
-  const keyFile = join(dataDir, 'ssh', 'id_ed25519');
-  const tokenFile = join(dataDir, 'google-token.bin');
-
-  const sftp = new SftpRemote(() => {
-    const c = cloud();
-    return c.sftpEnabled ? { host: c.sftpHost, port: c.sftpPort, user: c.sftpUser, baseDir: c.sftpDir, keyFile } : null;
-  });
-  const drive = new DriveRemote(
-    () => {
-      const c = cloud();
-      const secret = c.googleClientSecret && safeStorage.isEncryptionAvailable()
-        ? safeStorage.decryptString(Buffer.from(c.googleClientSecret, 'base64')) : '';
-      return c.googleClientId ? { clientId: c.googleClientId, clientSecret: secret } : null;
-    },
-    () => {
-      if (!existsSync(tokenFile)) return null;
-      try { return JSON.parse(safeStorage.decryptString(readFileSync(tokenFile))); } catch { return null; }
-    },
-    (t) => {
-      if (!t) { rmSync(tokenFile, { force: true }); return; }
-      writeFileSync(tokenFile, safeStorage.encryptString(JSON.stringify(t)));
-    },
-  );
+export function setupSaves(db: Db, dataDir: string, storeRoots: () => string[], getWin: () => BrowserWindow | null, binDir: string) {
+  const folderPath = () => db.getSetting<string | null>('nuvemPasta', null);
+  const rcloneExe = () => findRclone([
+    join(binDir, 'rclone.exe'),
+    db.getSetting<string>('rcloneExe', ''),
+    'C:\\Users\\Lucas\\Documents\\meu launcher jogos\\rclone\\rclone.exe',
+    join(process.env.LOCALAPPDATA ?? '', 'Microsoft', 'WinGet', 'Links', 'rclone.exe'),
+  ]);
+  const folder = new FolderRemote(folderPath);
+  const drive = new RcloneDriveRemote(rcloneExe, join(dataDir, 'rclone.conf'));
 
   const manifest = new ManifestStore(join(dataDir, 'manifesto-saves.json'));
-  const saves = new SaveService(db, manifest, join(dataDir, 'saves'), [sftp, drive], storeRoots);
+  const saves = new SaveService(db, manifest, join(dataDir, 'saves'), [folder, drive], storeRoots);
 
-  const status = (): CloudStatus => {
-    const c = cloud();
-    return {
-      sftp: { host: c.sftpHost, port: c.sftpPort, user: c.sftpUser, dir: c.sftpDir, enabled: c.sftpEnabled, publicKey: ensureSshKey(keyFile), configured: sftp.configured() },
-      drive: { clientId: c.googleClientId, hasSecret: !!c.googleClientSecret, connected: drive.configured() },
-    };
-  };
+  // primeira vez: se o servidor estiver na rede, já usa a pasta dele
+  if (!db.getSetting('nuvemPastaPerguntada', false)) {
+    db.setSetting('nuvemPastaPerguntada', true);
+    if (!folderPath() && existsSync(DEFAULT_SERVER_PARENT)) db.setSetting('nuvemPasta', join(DEFAULT_SERVER_PARENT, 'niw-launcher-saves'));
+  }
+
+  const status = (): CloudStatus => ({
+    folder: { path: folderPath(), suggested: existsSync(DEFAULT_SERVER_PARENT) ? join(DEFAULT_SERVER_PARENT, 'niw-launcher-saves') : null },
+    drive: { connected: drive.configured(), rcloneFound: !!rcloneExe(), ludusaviLoginFound: existsSync(LUDUSAVI_RCLONE_CONF) },
+  });
 
   const ask = async (message: string): Promise<ConflictChoice> => {
     const w = getWin();
@@ -76,6 +50,10 @@ export function setupSaves(db: Db, dataDir: string, storeRoots: () => string[], 
     const r = db.rawGame(id);
     if (!r) throw new Error('Jogo não encontrado');
     return r;
+  };
+
+  const tryRun = async (fn: () => Promise<string | void>) => {
+    try { const m = await fn(); return { ok: true, message: m || undefined, status: status() }; } catch (e: any) { return { ok: false, message: String(e?.message ?? e), status: status() }; }
   };
 
   ipcMain.handle('saves:info', (_e, id: number, withRemote: boolean) => saves.info(row(id), withRemote));
@@ -121,36 +99,23 @@ export function setupSaves(db: Db, dataDir: string, storeRoots: () => string[], 
     return { done, withoutSave, errors };
   });
   ipcMain.handle('cloud:status', () => status());
-  ipcMain.handle('cloud:set', (_e, patch: Partial<CloudSettings>) => {
-    const cur = db.getSetting<Partial<CloudSettings>>('nuvem', {});
-    const next = { ...cur, ...patch };
-    if (patch.googleClientSecret !== undefined) {
-      next.googleClientSecret = patch.googleClientSecret && safeStorage.isEncryptionAvailable()
-        ? safeStorage.encryptString(patch.googleClientSecret).toString('base64') : '';
+  ipcMain.handle('cloud:setFolder', async (_e, path: string | null) => {
+    if (path === '') {
+      const w = getWin();
+      const r = w ? await dialog.showOpenDialog(w, { title: 'Pasta para guardar os saves', properties: ['openDirectory', 'createDirectory'] }) : null;
+      if (!r || r.canceled) return status();
+      path = r.filePaths[0];
     }
-    db.setSetting('nuvem', next);
+    db.setSetting('nuvemPasta', path);
     return status();
   });
-  ipcMain.handle('cloud:connectDrive', async () => {
-    try {
-      await drive.authorize((url) => void shell.openExternal(url));
-      return { ok: true };
-    } catch (e: any) {
-      return { ok: false, message: String(e?.message ?? e) };
-    }
-  });
-  ipcMain.handle('cloud:disconnectDrive', () => { drive.disconnect(); return status(); });
-  ipcMain.handle('cloud:test', async (_e, id: 'niwzinn' | 'gdrive') => {
-    try {
-      return { ok: true, message: await (id === 'niwzinn' ? sftp : drive).test() };
-    } catch (e: any) {
-      return { ok: false, message: String(e?.message ?? e) };
-    }
-  });
+  ipcMain.handle('cloud:driveLudusavi', () => tryRun(async () => `Google Drive conectado com o login do Ludusavi (${drive.importExisting(LUDUSAVI_RCLONE_CONF)})`));
+  ipcMain.handle('cloud:driveLogin', () => tryRun(async () => { await drive.login(); return 'Google Drive conectado'; }));
+  ipcMain.handle('cloud:driveLogout', () => { drive.logout(); return status(); });
+  ipcMain.handle('cloud:test', (_e, id: 'pasta' | 'gdrive') => tryRun(() => (id === 'pasta' ? folder : drive).test()));
 
   // manifesto: atualiza em segundo plano (uma vez por semana)
   void manifest.refresh().catch((e) => console.error('[manifesto]', e));
-  ensureSshKey(keyFile);
   app.on('browser-window-focus', () => saves.retryPendingNow());
 
   return { saves, ask };

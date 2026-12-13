@@ -24,12 +24,19 @@ export interface PlayniteGame {
   favorite: boolean;
   hidden: boolean;
   completionStatus: string | null;
+  categories?: string[];
+  tags?: string[];
   lastActivity: string | null;
   coverImage: string | null;
   action: { type: number; path: string | null; arguments: string | null; workingDir: string | null } | null;
 }
 
-const COMPLETED = /^(completed|beaten|conclu[ií]do|zerado|finished|terminado)$/i;
+// status, categoria ou tag que querem dizer "zerado" (o Lucas usa a tag "zerado")
+const COMPLETED = /^(completed|beaten|conclu[ií]dos?|zerados?|finished|terminados?|finalizados?|completos?)$/i;
+
+export function isCompletedInPlaynite(g: Pick<PlayniteGame, 'completionStatus' | 'categories' | 'tags'>): boolean {
+  return [g.completionStatus ?? '', ...(g.categories ?? []), ...(g.tags ?? [])].some((x) => COMPLETED.test(x.trim()));
+}
 
 export function isSteamSource(source: string | null): boolean {
   return !!source && /^steam/i.test(source);
@@ -42,11 +49,13 @@ export function resolvePlayniteAction(g: PlayniteGame): { exe: string | null; ar
   return { exe: sub(g.action.path), args: sub(g.action.arguments), workDir: sub(g.action.workingDir) };
 }
 
-export async function readPlaynite(playniteDir: string, scriptPath: string): Promise<PlayniteGame[]> {
+export async function readPlaynite(playniteDir: string, scriptPath: string): Promise<{ games: PlayniteGame[]; fromBackup: string | false }> {
   const out = join(tmpdir(), `niwgl-playnite-${Date.now()}.json`);
   try {
     await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath, '-PlayniteDir', playniteDir, '-OutFile', out], { windowsHide: true, timeout: 120_000 });
-    return JSON.parse(readFileSync(out, 'utf8').replace(/^\uFEFF/, '')) as PlayniteGame[];
+    const j = JSON.parse(readFileSync(out, 'utf8').replace(/^\uFEFF/, ''));
+    // formato antigo (s\u00F3 a lista) ou novo ({ fromBackup, games })
+    return Array.isArray(j) ? { games: j, fromBackup: false } : { games: j.games ?? [], fromBackup: j.fromBackup ?? false };
   } finally {
     rmSync(out, { force: true });
   }
@@ -58,17 +67,21 @@ export async function importPlaynite(db: Db, lib: LibraryService, playniteDir: s
     res.messages.push(`Biblioteca do Playnite não encontrada em ${playniteDir}`);
     return res;
   }
-  const games = await readPlaynite(playniteDir, scriptPath);
+  const { games, fromBackup } = await readPlaynite(playniteDir, scriptPath);
+  if (fromBackup) res.messages.push(`Playnite aberto: li o backup automático dele (${fromBackup})`);
   for (const g of games) {
     if (!g.name) continue;
     const lastPlayed = g.lastActivity ? Date.parse(g.lastActivity) : null;
     const coverFile = g.coverImage && !/^https?:/i.test(g.coverImage) ? join(playniteDir, 'library', 'files', g.coverImage) : null;
-    const data = { seconds: g.playtime, lastPlayed, favorite: g.favorite, completed: COMPLETED.test(g.completionStatus ?? ''), coverFile: coverFile && existsSync(coverFile) ? coverFile : null };
+    const data = { seconds: g.playtime, lastPlayed, favorite: g.favorite, completed: isCompletedInPlaynite(g), coverFile: coverFile && existsSync(coverFile) ? coverFile : null };
 
     if (isSteamSource(g.source) && g.gameId && /^\d+$/.test(g.gameId)) {
       const appId = Number(g.gameId);
       const key = importedKeyForSteam(appId);
       db.mergeImported({ key, ...data });
+      // jogos que a conta principal tem (ou recebe por compartilhamento familiar), instalados ou não
+      db.sql.prepare('INSERT INTO steam_owned(appid, name, family, playnite_id, updated) VALUES(?, ?, ?, ?, ?) ON CONFLICT(appid) DO UPDATE SET name = excluded.name, family = excluded.family, playnite_id = excluded.playnite_id, updated = excluded.updated')
+        .run(appId, g.name, /family/i.test(g.source ?? '') ? 1 : 0, g.id, Date.now());
       const row = db.findBySteamApp(appId);
       if (row) {
         // jogo de outra conta que o Playnite abria por um .bat do TcNo: guarda como atalho até a v0.2
@@ -76,6 +89,15 @@ export async function importPlaynite(db: Db, lib: LibraryService, playniteDir: s
         if (act.exe && /\.bat$/i.test(act.exe) && !row.exe_path && existsSync(act.exe)) db.patchRaw(Number(row.id), { exe_path: act.exe });
         lib.applyImported(Number(row.id), key);
         res.updated++;
+      } else if (data.completed || data.favorite) {
+        // zerado ou favorito que não está instalado: entra na biblioteca como "não instalado"
+        // (quando for instalado, a sincronização com a Steam encontra pelo appid e tira a marca)
+        if (!db.isIgnored(`steam:${appId}`)) {
+          const id = db.insertGame({ name: g.name, source: 'steam', steamAppId: appId });
+          db.patchRaw(id, { missing: 1, metadata_appid: appId });
+          lib.applyImported(id, key);
+          res.added++;
+        }
       } else res.skipped++;
       continue;
     }
