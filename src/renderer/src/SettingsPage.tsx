@@ -9,6 +9,8 @@ import type { SteamStatus } from '@shared/types';
 export function SettingsPage({ onToast, onChanged }: { onToast: (t: string) => void; onChanged: () => void }) {
   const [s, setS] = useState<Settings | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [defender, setDefender] = useState<string[]>([]);
+  useEffect(() => { void api().defenderList().then(setDefender); }, []);
 
   useEffect(() => { void api().getSettings().then(setS); }, []);
   if (!s) return null;
@@ -34,6 +36,12 @@ export function SettingsPage({ onToast, onChanged }: { onToast: (t: string) => v
         {s.watchedFolders.map((f) => (
           <div key={f} className="folder-row">
             <span className="path">{f}</span>
+            {defender.includes(f)
+              ? <span className="place">exceção no Defender ✔</span>
+              : <button disabled={busy === 'def' + f} title="Repacks costumam ter arquivos que o antivírus apaga por engano. O Windows vai pedir permissão de administrador." onClick={async () => {
+                  setBusy('def' + f);
+                  try { const r = await api().defenderAdd(f); onToast(r.message); setDefender(await api().defenderList()); } finally { setBusy(null); }
+                }}>{busy === 'def' + f ? 'Esperando a permissão…' : 'Adicionar exceção no Defender'}</button>}
             <button onClick={() => save({ watchedFolders: s.watchedFolders.filter((x) => x !== f) })}>Remover</button>
           </div>
         ))}

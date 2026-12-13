@@ -318,6 +318,10 @@ export interface Api {
   depsRetry(): Promise<CloudStatus>;
   backupAll(): Promise<{ done: number; withoutSave: number; errors: number }>;
   importLudusavi(): Promise<{ ok: boolean; message?: string }>;
+  /** Pastas que o launcher já pôs nas exceções do Windows Defender. */
+  defenderList(): Promise<string[]>;
+  sendFeedback(input: { kind: 'bug' | 'sugestao'; text: string; includeTech: boolean }): Promise<void>;
+  defenderAdd(path: string): Promise<{ ok: boolean; message: string }>;
   ludusaviStatus(): Promise<LudusaviStatus>;
   storeSources(): Promise<StoreSource[]>;
   storeAddSource(url: string): Promise<StoreSource[]>;

@@ -15,6 +15,8 @@ import { SteamService } from './steam/steamService';
 import { setupSaves } from './savesIpc';
 import { setupStore } from './storeIpc';
 import { initLog, write as logWrite } from './log';
+import { addDefenderExclusions, isCovered, readDefenderExclusions } from './defender';
+import { buildIssueUrl, type FeedbackInput } from './feedback';
 import { appKey, TagService } from './tags';
 import { AccountGames } from './steam/accountGames';
 import { checkForUpdate, createShortcuts, downloadAndInstall, portableExe } from './updater';
@@ -335,6 +337,13 @@ function registerIpc() {
     return r;
   });
   ipcMain.handle('import:steam', () => importSteamPlaytime(db, library));
+  ipcMain.handle('feedback:send', async (_e, input: FeedbackInput) => { await shell.openExternal(buildIssueUrl(input, join(DATA, 'logs'))); });
+  ipcMain.handle('defender:list', async () => (await defenderCovered()).covered);
+  ipcMain.handle('defender:add', async (_e, path: string) => {
+    const res = await addDefenderExclusions([path]);
+    if (res.ok) db.setSetting('defenderExcecoes', [...new Set([...db.getSetting<string[]>('defenderExcecoes', []), path])]);
+    return res;
+  });
   ipcMain.handle('app:version', () => app.getVersion());
   ipcMain.handle('update:check', async () => {
     try { lastUpdate = await checkForUpdate(); return { info: lastUpdate }; } catch (e: any) { return { error: String(e?.message ?? e) }; }
@@ -357,8 +366,10 @@ function registerIpc() {
 /** Primeira vez: traz tudo o que já existe (Playnite, Steam, pasta de repacks). */
 async function firstRun() {
   if (db.getSetting('firstRunDone', false)) return;
-  const repacks = 'C:\\Users\\Lucas\\Documents\\meu launcher jogos\\jogoshydra';
-  if (existsSync(repacks)) db.setSetting('watchedFolders', [repacks]);
+  // a pasta de repacks antiga (launcher anterior) vale se existir; senão entra a padrão em Documentos
+  const old = join(app.getPath('documents'), 'meu launcher jogos', 'jogoshydra');
+  if (existsSync(old)) db.setSetting('watchedFolders', [old]);
+  ensureRepacksFolder();
   library.rescan();
   try { await importPlaynite(db, library, DEFAULT_PLAYNITE, join(SCRIPTS, 'playnite-export.ps1')); } catch (e) { console.error('[playnite]', e); }
   importSteamPlaytime(db, library);
@@ -416,6 +427,7 @@ app.whenReady().then(async () => {
   watcher.start();
   library.startWatching();
   await firstRun();
+  ensureRepacksFolder();
   try { accountGames.syncLocal(); } catch (e) { console.error('[contas]', e); }
   // versões antigas somavam as horas de todas as contas: reimporta separando por origem (só leitura)
   if (!db.getSetting('importV2', false)) {
@@ -428,7 +440,7 @@ app.whenReady().then(async () => {
   tracker.rebuildIndex();
   if (SNAPSHOT_DIR) void runSnapshots(SNAPSHOT_DIR);
   if (!process.env.NIWGL_DATA) {
-    void askShortcuts();
+    void askShortcuts().then(() => askDefender());
     // procura versão nova ao abrir e a cada 6 horas
     const check = async () => {
       try {
@@ -442,6 +454,44 @@ app.whenReady().then(async () => {
 });
 
 /** Primeira abertura do .exe portátil: oferece atalhos na área de trabalho e no Menu Iniciar. */
+/** Pasta padrão de repacks: Documentos\NiwGameLauncher\Repacks (detecção de jogos + downloads da loja). */
+function ensureRepacksFolder() {
+  if (db.getSetting<string[]>('watchedFolders', []).length) return;
+  const dir = join(app.getPath('documents'), 'NiwGameLauncher', 'Repacks');
+  mkdirSync(dir, { recursive: true });
+  db.setSetting('watchedFolders', [dir]);
+  library.startWatching();
+}
+
+/** Pastas vigiadas já cobertas por exceção do Defender (lidas do Windows ou adicionadas pelo launcher). */
+async function defenderCovered(): Promise<{ covered: string[]; missing: string[] }> {
+  const watched = db.getSetting<string[]>('watchedFolders', []);
+  const known = [...(await readDefenderExclusions() ?? []), ...db.getSetting<string[]>('defenderExcecoes', [])];
+  const covered = watched.filter((w) => isCovered(w, known));
+  return { covered, missing: watched.filter((w) => !covered.includes(w)) };
+}
+
+/** Pergunta uma vez se quer a exceção do Defender nas pastas de repacks (o Windows pede permissão). */
+async function askDefender() {
+  if (db.getSetting('defenderPerguntado', false)) return;
+  const folders = (await defenderCovered()).missing;
+  if (!folders.length) return;
+  db.setSetting('defenderPerguntado', true);
+  const r = await dialog.showMessageBox({
+    type: 'question',
+    title: 'Niw Game Launcher',
+    message: 'Adicionar exceção no Windows Defender para a pasta de repacks?',
+    detail: `Repacks costumam ter arquivos que o antivírus apaga por engano no meio da instalação.\n\nPasta: ${folders.join('\n')}\n\nO Windows vai pedir permissão de administrador. Atenção: com a exceção, o Defender deixa de verificar essa pasta (inclusive na checagem que o launcher faz antes de instalar). Dá para fazer depois em Configurações → Pastas vigiadas.`,
+    buttons: ['Adicionar exceção', 'Agora não'],
+    defaultId: 0,
+    cancelId: 1,
+  });
+  if (r.response !== 0) return;
+  const res = await addDefenderExclusions(folders);
+  if (res.ok) db.setSetting('defenderExcecoes', [...new Set([...db.getSetting<string[]>('defenderExcecoes', []), ...folders])]);
+  send({ type: 'toast', message: res.message });
+}
+
 async function askShortcuts() {
   if (!portableExe() || db.getSetting('askedShortcuts', false)) return;
   db.setSetting('askedShortcuts', true);

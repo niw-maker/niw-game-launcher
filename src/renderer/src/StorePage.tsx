@@ -3,9 +3,9 @@ import type { DebridInfo, DownloadItem, StoreGroup, StoreHomeItem, StoreOption, 
 import { GameOptionsModal, OptionRow, StoreHome } from './StoreHome';
 import { api } from './format';
 
-type Tab = 'buscar' | 'downloads' | 'fontes';
+type Tab = 'buscar' | 'fontes';
 
-function bytes(n: number | null | undefined) {
+export function bytes(n: number | null | undefined) {
   if (!n) return '—';
   const u = ['B', 'KB', 'MB', 'GB', 'TB'];
   let i = 0; let v = n;
@@ -13,7 +13,7 @@ function bytes(n: number | null | undefined) {
   return `${v.toFixed(i >= 3 ? 2 : 0).replace('.', ',')} ${u[i]}`;
 }
 
-function eta(d: DownloadItem) {
+export function eta(d: DownloadItem) {
   if (!d.total || !d.speed) return '';
   const s = (d.total - d.done) / d.speed;
   if (s < 60) return `${Math.ceil(s)} s`;
@@ -40,7 +40,7 @@ function Cover({ name }: { name: string }) {
   return src ? <img className="store-cover" src={src} alt="" /> : <div className="store-cover empty-cover">{name.slice(0, 2).toUpperCase()}</div>;
 }
 
-export function StorePage({ onToast }: { onToast: (t: string) => void }) {
+export function StorePage({ onToast, onGoDownloads }: { onToast: (t: string) => void; onGoDownloads?: () => void }) {
   const [tab, setTab] = useState<Tab>('buscar');
   const [query, setQuery] = useState('');
   const [groups, setGroups] = useState<StoreGroup[]>([]);
@@ -48,29 +48,22 @@ export function StorePage({ onToast }: { onToast: (t: string) => void }) {
   // opções das fontes do Hydra carregadas por appid (undefined = ainda não pediu)
   const [hydra, setHydra] = useState<Record<number, { loading: boolean; options: StoreOption[]; error?: string }>>({});
   const [sources, setSources] = useState<StoreSource[]>([]);
-  const [downloads, setDownloads] = useState<DownloadItem[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [newUrl, setNewUrl] = useState('');
-  const [dlDir, setDlDir] = useState('');
-  const [dirChoices, setDirChoices] = useState<string[]>([]);
   const [picked, setPicked] = useState<StoreHomeItem | null>(null);
   const [debrid, setDebrid] = useState<{ realdebrid: DebridInfo; torbox: DebridInfo } | null>(null);
   const timer = useRef<number | undefined>(undefined);
 
-  const loadDownloads = useCallback(async () => setDownloads(await api().downloads()), []);
   const loadSources = useCallback(async () => setSources(await api().storeSources()), []);
 
   useEffect(() => {
-    void loadSources(); void loadDownloads();
-    void api().downloadDirChoices().then((c) => { setDlDir(c.current); setDirChoices(c.folders); });
+    void loadSources();
     void api().debridStatus().then(setDebrid);
     const off = api().onEvent((e) => {
-      if (e.type === 'downloads-changed') void loadDownloads();
       if (e.type === 'store-changed') void loadSources();
     });
-    const iv = window.setInterval(() => void loadDownloads(), 1500);
-    return () => { off(); window.clearInterval(iv); };
-  }, [loadDownloads, loadSources]);
+    return off;
+  }, [loadSources]);
 
   useEffect(() => {
     window.clearTimeout(timer.current);
@@ -79,7 +72,6 @@ export function StorePage({ onToast }: { onToast: (t: string) => void }) {
   }, [query]);
 
   const totalItems = sources.filter((s) => s.enabled).reduce((a, s) => a + s.itemCount, 0);
-  const active = downloads.filter((d) => ['baixando', 'na fila', 'preparando', 'extraindo', 'verificando'].includes(d.status)).length;
 
   const toggle = async (g: StoreGroup) => {
     const next = open === g.key ? null : g.key;
@@ -94,7 +86,7 @@ export function StorePage({ onToast }: { onToast: (t: string) => void }) {
   const download = async (o: StoreOption, via: 'direto' | 'realdebrid' | 'torbox' = 'direto') => {
     const r = await api().storeDownload({ title: o.title, source: o.source, uris: o.uris }, via);
     onToast(r.message ?? (r.ok ? 'Ok' : 'Falhou'));
-    if (r.ok && !r.external) { setPicked(null); setTab('downloads'); }
+    if (r.ok && !r.external) { setPicked(null); onGoDownloads?.(); }
   };
 
   return (
@@ -102,7 +94,6 @@ export function StorePage({ onToast }: { onToast: (t: string) => void }) {
       <header className="toolbar">
         <div className="tabs">
           <button className={tab === 'buscar' ? 'on' : ''} onClick={() => setTab('buscar')}>Buscar</button>
-          <button className={tab === 'downloads' ? 'on' : ''} onClick={() => setTab('downloads')}>Downloads{active ? ` (${active})` : ''}</button>
           <button className={tab === 'fontes' ? 'on' : ''} onClick={() => setTab('fontes')}>Fontes ({sources.length})</button>
         </div>
         {tab === 'buscar' && <input className="search" autoFocus placeholder={`Buscar em ${totalItems.toLocaleString('pt-BR')} itens…`} value={query} onChange={(e) => setQuery(e.target.value)} />}
@@ -151,53 +142,6 @@ export function StorePage({ onToast }: { onToast: (t: string) => void }) {
       )}
 
       {picked && <GameOptionsModal item={picked} debrid={debrid} onClose={() => setPicked(null)} onDownload={download} />}
-
-      {tab === 'downloads' && (
-        <div className="store-body">
-          <div className="row dl-dir">
-            <span className="muted">Baixar em:</span>
-            <select value={dlDir} onChange={async (e) => {
-              if (e.target.value === '__outra') await api().setDownloadsDir(); else await api().setDownloadsDirTo(e.target.value);
-              const c = await api().downloadDirChoices();
-              setDlDir(c.current);
-              setDirChoices(c.folders);
-            }}>
-              {[...new Set([dlDir, ...dirChoices])].map((d) => <option key={d} value={d}>{d}</option>)}
-              <option value="__outra">Outra pasta (passa a detectar repacks também)…</option>
-            </select>
-          </div>
-          <p className="muted small">A loja baixa sempre numa das pastas que detectam repacks (Configurações → Pastas vigiadas), então o jogo aparece sozinho na biblioteca quando termina ou depois de instalar.</p>
-          {!downloads.length && <div className="empty">Nenhum download.</div>}
-          {downloads.map((d) => {
-            const pct = d.total ? Math.min(100, (d.done / d.total) * 100) : 0;
-            const act = async (a: Parameters<ReturnType<typeof api>['downloadAction']>[1]) => {
-              const r = await api().downloadAction(d.id, a);
-              if (r.message) onToast(r.message);
-              void loadDownloads();
-            };
-            return (
-              <div key={d.id} className="download">
-                <div className="grow">
-                  <div><b>{d.title}</b></div>
-                  <div className="bar-track"><div className={`bar-fill ${d.status === 'erro' ? 'err' : ''}`} style={{ width: `${d.status === 'concluído' ? 100 : pct}%` }} /></div>
-                  <div className="muted small">
-                    {d.note ? `${d.note} · ` : ''}{d.status}{d.status === 'baixando' ? ` · ${bytes(d.done)} de ${bytes(d.total)} · ${bytes(d.speed)}/s · falta ${eta(d)}` : d.total ? ` · ${bytes(d.total)}` : ''} · {d.source}
-                  </div>
-                  {d.error && <div className="warn small">{d.error}</div>}
-                </div>
-                <div className="dl-actions">
-                  {d.status === 'baixando' && <button onClick={() => act('pausar')}>Pausar</button>}
-                  {(d.status === 'pausado' || d.status === 'erro') && <button onClick={() => act('continuar')}>Continuar</button>}
-                  {d.status === 'concluído' && <button className="primary" onClick={() => act('instalar')}>Instalar</button>}
-                  {d.file && <button onClick={() => act('pasta')}>Abrir pasta</button>}
-                  <button onClick={() => act('remover')} title="Tira da lista e mantém os arquivos">Tirar da lista</button>
-                  <button className="danger" onClick={() => { if (window.confirm('Apagar os arquivos baixados?')) void act('apagar'); }}>Apagar</button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
 
       {tab === 'fontes' && (
         <div className="store-body">

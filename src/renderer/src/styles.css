@@ -381,3 +381,13 @@ button.primary { box-shadow: 0 4px 18px var(--glow); }
 .ludu-row { display: grid; grid-template-columns: 1fr 80px auto; gap: 10px; align-items: center; font-size: 13px; padding: 5px 0; border-top: 1px solid var(--line); }
 .ludu-row .warn { grid-column: 1 / -1; }
 .place { display: inline-block; font-size: 11px; padding: 2px 8px; margin-left: 4px; border-radius: 10px; background: rgba(94, 234, 212, .12); color: var(--done); }
+.feedback-btn { margin-top: 10px; background: transparent; border: 1px dashed var(--line2); color: var(--muted); justify-content: center; font-family: var(--display); }
+.feedback-btn:hover:not(:disabled) { color: var(--accent2); border-color: rgba(244, 114, 182, .5); background: rgba(244, 114, 182, .06); }
+.dl-tab { margin-top: 10px; display: flex; flex-direction: column; align-items: stretch; gap: 6px; padding: 10px 12px; border-radius: 10px; background: var(--bg2); border: 1px solid var(--line); color: var(--text); font-family: var(--display); text-align: left; }
+.dl-tab:hover:not(:disabled) { border-color: rgba(244, 114, 182, .45); }
+.dl-tab.active { border-color: var(--accent); background: rgba(244, 114, 182, .10); }
+.dl-tab-row { display: flex; align-items: center; gap: 8px; }
+.dl-badge { font-size: 11px; padding: 1px 7px; border-radius: 9px; background: var(--accent); color: #1a0a12; font-weight: 700; }
+.dl-badge.done { background: rgba(94, 234, 212, .15); color: var(--done); font-weight: 600; }
+.dl-tab-info { font-size: 11px; color: var(--muted); }
+.dl-tab .bar-track { height: 5px; }
