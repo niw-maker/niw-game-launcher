@@ -6,7 +6,7 @@ import { shell } from 'electron';
 import type { GameRow } from './db';
 
 /** Troca o jeito de abrir um .exe (o Niw Input abre o jogo pelo injetor). null = abre normal. */
-export type ExeWrapper = (r: GameRow, exe: string, args: string[], cwd: string) => { file: string; args: string[]; env: NodeJS.ProcessEnv } | null;
+export type ExeWrapper = (r: GameRow, exe: string, args: string[], cwd: string) => Promise<{ file: string; args: string[]; env: NodeJS.ProcessEnv } | null>;
 let exeWrapper: ExeWrapper | null = null;
 export function setExeWrapper(w: ExeWrapper | null) { exeWrapper = w; }
 
@@ -32,7 +32,7 @@ export async function launchRaw(r: GameRow): Promise<{ ok: boolean; message?: st
     if (/\.exe$/i.test(exe)) {
       try {
         const args = splitArgs(r.args as string | null);
-        const w = (r as any).__semNiwInput ? null : exeWrapper?.(r, exe, args, cwd) ?? null;
+        const w = (r as any).__semNiwInput ? null : (await exeWrapper?.(r, exe, args, cwd)) ?? null;
         if (w) {
           // abre pelo injetor do Niw Input; se não der (ex.: jogo pede administrador), abre normal
           const erro = await new Promise<string | null>((ok) => {

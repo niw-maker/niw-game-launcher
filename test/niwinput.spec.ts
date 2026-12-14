@@ -84,3 +84,31 @@ describe('Niw Input', () => {
     expect(ultima.posicoes.filter(Boolean).length).toBeGreaterThanOrEqual(1);
   }, 30_000);
 });
+
+describe('mapa oficial do Steam Input', async () => {
+  const { appIdReal, mapaOficial } = await import('../src/main/controller/steamInputMapa');
+  it('acha o ID real: online-fix, steam_appid.txt, Goldberg e biblioteca', () => {
+    const base = join(TMP, 'ids');
+    rmSync(base, { recursive: true, force: true });
+    mkdirSync(join(base, 'of', 'Binaries', 'Win64'), { recursive: true });
+    writeFileSync(join(base, 'of', 'OnlineFix.ini'), '[Main]\nRealAppId=1689620\nFakeAppId=480\n');
+    expect(appIdReal(join(base, 'of', 'Binaries', 'Win64', 'Jogo.exe'), null)).toBe(1689620);
+    mkdirSync(join(base, 'gb'), { recursive: true });
+    writeFileSync(join(base, 'gb', 'steam_appid.txt'), '880940\n');
+    expect(appIdReal(join(base, 'gb', 'Jogo.exe'), null)).toBe(880940);
+    mkdirSync(join(base, 'cc'), { recursive: true });
+    writeFileSync(join(base, 'cc', 'ColdClientLoader.ini'), '[SteamClient]\nAppId=5165390\n');
+    expect(appIdReal(join(base, 'cc', 'HOOD.exe'), null)).toBe(5165390);
+    mkdirSync(join(base, 'nada'), { recursive: true });
+    expect(appIdReal(join(base, 'nada', 'x.exe'), 123)).toBe(123);
+    expect(appIdReal(join(base, 'nada', 'x.exe'), 480)).toBeNull();
+  });
+
+  it.skipIf(!process.env.NIWGL_REDE)('baixa o mapa oficial do BLEACH (rede real)', async () => {
+    const m = await mapaOficial(1689620, join(TMP, 'mapas'));
+    expect(m.tipo).toBe('controller_ps5');
+    expect(readFileSync(m.arquivo!, 'utf8')).toContain('_PAD_A_');
+    const sem = await mapaOficial(1686940, join(TMP, 'mapas')); // Bopl Battle: não usa o sistema de ações
+    expect(sem.arquivo).toBeNull();
+  }, 60_000);
+});

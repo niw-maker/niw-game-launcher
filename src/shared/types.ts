@@ -261,6 +261,8 @@ export interface NiwInputStatus {
   /** O que aconteceu na última vez que o jogo abriu com o Niw Input. */
   ultima: null | {
     quando: number; injetado: boolean; xinput: boolean; nativo: boolean; escondido: boolean; wgi: boolean; overlay: boolean;
+    /** mapa oficial do Steam Input carregado / o jogo usou o sistema de ações (respondido pelo Niw Input) */
+    siapiMapa: boolean; siapiUsado: boolean;
     controles: string[]; consultas: number; conectado: number; botoes: boolean; xboxSistema: number; linhas: string[];
   };
 }

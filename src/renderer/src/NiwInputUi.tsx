@@ -39,16 +39,18 @@ export function NiwInputJogo({ game, onToast }: { game: Game; onToast: (t: strin
         <div className="niw-ultima">
           <div className="small muted">Última vez ({new Date(u.quando).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}):</div>
           <Item ok={u.injetado} txt="Niw Input entrou no jogo" />
+          {u.siapiUsado && <Item ok txt="O jogo usa o sistema de ações da Steam: o Niw Input respondeu no lugar dela (mapa oficial do jogo)" />}
+          {u.siapiMapa && !u.siapiUsado && <Item ok={false} txt="Mapa oficial de controle carregado, mas o jogo ainda não pediu o sistema de ações" />}
           {u.nativo
             ? <Item ok txt="O jogo lê o controle PlayStation sozinho (suporte nativo); o Niw Input ficou só observando" />
-            : <Item ok={u.xinput} txt={u.xinput ? 'O jogo usou o controle do Niw Input' : 'O jogo ainda não pediu controle'} />}
+            : !u.siapiUsado && <Item ok={u.xinput} txt={u.xinput ? 'O jogo usou o controle do Niw Input' : 'O jogo ainda não pediu controle'} />}
           {u.controles.length > 0 && <Item ok txt={`Controle lido: ${u.controles.join(', ')}`} />}
           {u.consultas > 0 && <Item ok={u.conectado > 0} txt={`O jogo leu o controle ${u.conectado.toLocaleString('pt-BR')} vezes`} />}
           {u.wgi && <Item ok txt="API nova de controles desviada para a XInput" />}
           {u.escondido && <Item ok txt="Controle original escondido (sem controle duplicado)" />}
           {u.overlay && <Item ok txt="Camada da Steam mantida fora do jogo" />}
           {u.xboxSistema > 0 && !u.nativo && u.controles.length > 0 && <div className="warn small">O jogo também viu {u.xboxSistema} controle(s) XInput do sistema (de Xbox ou emulado pela Steam). Se aparecer controle duplicado, ligue nas Configurações a opção de manter a camada da Steam fora.</div>}
-          {u.injetado && !u.xinput && !u.nativo && <div className="muted small">Se o controle não funcionar, o jogo pode usar só DirectInput. Use o botão Feedback com o nome do jogo.</div>}
+          {u.injetado && !u.xinput && !u.nativo && !u.siapiUsado && <div className="muted small">Se o controle não funcionar, o jogo pode usar só DirectInput. Use o botão Feedback com o nome do jogo.</div>}
         </div>
       )}
     </div>

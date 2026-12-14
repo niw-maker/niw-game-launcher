@@ -76,6 +76,7 @@ typedef struct {
     WCHAR caminho[512];
     USHORT tamEntrada, tamSaida;
     NIW_GAMEPAD pad;      // último estado lido
+    BYTE bruto2, bruto3;  // bytes originais (Create, touchpad) para o Steam Input
     DWORD pacote;
     volatile LONG vivo;   // 0 quando o leitor terminou (controle desligado)
     NIW_VIBRATION vib, vibEnviada;
@@ -171,8 +172,10 @@ static SHORT eixo(BYTE v, int inverter) {
 }
 
 // b: ponteiro para LX (os 4 eixos seguidos); botoes: byte do direcional+face; botoes2; botoes3; l2; r2
+static __declspec(thread) BYTE t_b2, t_b3;
 static void montaPad(NIW_GAMEPAD *p, const BYTE *eixos, BYTE b1, BYTE b2, BYTE b3, BYTE l2, BYTE r2) {
     WORD w = 0;
+    t_b2 = b2; t_b3 = b3;
     switch (b1 & 0x0F) {
         case 0: w |= BTN_DPAD_UP; break;
         case 1: w |= BTN_DPAD_UP | BTN_DPAD_RIGHT; break;
@@ -225,6 +228,7 @@ static int interpreta(Pad *pd, const BYTE *r, DWORD n) {
         } else return 0;
     }
     EnterCriticalSection(&g_cs);
+    pd->bruto2 = t_b2; pd->bruto3 = t_b3;
     if (memcmp(&g, &pd->pad, sizeof g) != 0) { pd->pad = g; pd->pacote++; if (g.wButtons) g_algumBotao = 1; }
     LeaveCriticalSection(&g_cs);
     return 1;
@@ -421,6 +425,7 @@ static void inicia(void) {
     InterlockedExchange(&g_iniciado, 2);
 }
 
+#include "siapi.c"
 #include "ganchos.c"
 
 // ------------------------------------------------------------------ mapa de posições: Xbox reais primeiro, depois os nossos
@@ -592,6 +597,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD motivo, LPVOID res) {
             opt_bloquearWgi = envInt(L"NIWINPUT_BLOQUEAR_WGI", 1);
             opt_depurar = envInt(L"NIWINPUT_DEPURAR", 0);
             opt_semOverlay = envInt(L"NIWINPUT_SEM_OVERLAY", 0);
+            siLiga();
             ligaGanchos();
             logf_("Niw Input %s entrou em %s (%s bits, modo injetado; esconder PS=%d, bloquear WGI=%d)", NIW_VERSAO, g_exe, sizeof(void *) == 8 ? "64" : "32", opt_esconderPs, opt_bloquearWgi);
         }

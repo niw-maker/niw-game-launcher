@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import type { NiwInputLeitura, NiwInputModo, NiwInputPadrao, NiwInputStatus } from '@shared/types';
 import type { Db, GameRow } from '../db';
 import { readPe } from './pe';
+import { appIdReal, mapaOficial } from './steamInputMapa';
 
 export interface ExeLaunch { file: string; args: string[]; env: NodeJS.ProcessEnv }
 
@@ -41,7 +42,7 @@ export class NiwInput {
   private logFile(id: number) { return join(this.logDir, `${id}.log`); }
 
   /** Como abrir o exe com o Niw Input (null = abrir normal). */
-  wrap(r: GameRow, exe: string, args: string[], cwd: string): ExeLaunch | null {
+  async wrap(r: GameRow, exe: string, args: string[], cwd: string): Promise<ExeLaunch | null> {
     if (!this.ligado(r) || !/\.exe$/i.test(exe)) return null;
     const pe = readPe(exe);
     if (!pe || (pe.arch !== 'x64' && pe.arch !== 'x86')) return null;
@@ -50,10 +51,19 @@ export class NiwInput {
     mkdirSync(this.logDir, { recursive: true });
     const log = this.logFile(Number(r.id));
     rmSync(log, { force: true }); // um registro por sessão
+    // jogos com o sistema de ações da Steam (ex.: BLEACH): o mapa oficial de controle, para o Niw Input responder no lugar dela
+    let siapi = '';
+    if (pe.arch === 'x64') {
+      const appId = appIdReal(exe, (r.steam_appid ?? r.metadata_appid ?? null) as number | null);
+      if (appId) {
+        const m = await mapaOficial(appId, join(this.logDir, '..', '..', 'niwinput', 'mapas')).catch(() => null);
+        if (m?.arquivo) siapi = m.arquivo;
+      }
+    }
     return {
       file: iniciar,
       args: ['--dir', cwd, '--', exe, ...args],
-      env: { ...process.env, NIWINPUT_LOG: log, NIWINPUT_SEM_OVERLAY: this.semOverlay() ? '1' : '0' },
+      env: { ...process.env, NIWINPUT_LOG: log, NIWINPUT_SEM_OVERLAY: this.semOverlay() ? '1' : '0', NIWINPUT_SIAPI: siapi },
     };
   }
 
@@ -89,6 +99,8 @@ export class NiwInput {
       escondido: tem(/original escondido/),
       wgi: tem(/Windows\.Gaming\.Input bloqueada/),
       overlay: tem(/camada da Steam/),
+      siapiMapa: tem(/mapa do Steam Input carregado/),
+      siapiUsado: tem(/sistema de ações da Steam: o Niw Input respondeu/),
       controles,
       consultas,
       conectado,

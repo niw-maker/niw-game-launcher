@@ -97,6 +97,11 @@ static void trocaNoModulo(HMODULE m, const Troca *t, int qt) {
                 // XInput importada direto: aponta para as funções do Niw Input
                 novo = fn ? (void *)GetProcAddress(g_eu, fn) : (void *)GetProcAddress(g_eu, (LPCSTR)(ULONG_PTR)ord);
                 if (novo) InterlockedExchange(&g_xinputUsado, 1);
+            } else if (fn && si_ativo && (siTroca(fn) || siAcessor(fn) || !strcmp(fn, "SteamInternal_FindOrCreateUserInterface"))) {
+                // Steam Input: o Niw Input responde no lugar da Steam
+                if (!strcmp(fn, "SteamInternal_FindOrCreateUserInterface")) { if (!o_FindOrCreate) o_FindOrCreate = (PFindOrCreate)iat->u1.Function; novo = (void *)n_FindOrCreate; }
+                else if (siAcessor(fn)) novo = siAcessor(fn) == (void *)1 ? (void *)si_AcessorInput : (void *)si_AcessorCtrl;
+                else novo = siTroca(fn);
             } else {
                 for (int i = 0; i < qt; i++) if (fn && t[i].nome && strcmp(fn, t[i].nome) == 0) {
                     if (t[i].orig && !*t[i].orig) *t[i].orig = (void *)iat->u1.Function;
@@ -164,6 +169,13 @@ static HRESULT WINAPI n_RoGetActivationFactory(void *hstr, REFIID iid, void **f)
 static FARPROC WINAPI n_GetProcAddress(HMODULE m, LPCSTR n) {
     FARPROC r = o_GetProcAddress(m, n);
     if (!r || !n || IS_INTRESOURCE(n)) return r;
+    if (si_ativo) {
+        void *t = siTroca(n);
+        if (t) return (FARPROC)t;
+        void *a = siAcessor(n);
+        if (a) return a == (void *)1 ? (FARPROC)si_AcessorInput : (FARPROC)si_AcessorCtrl;
+        if (!strcmp(n, "SteamInternal_FindOrCreateUserInterface")) { if (!o_FindOrCreate) o_FindOrCreate = (PFindOrCreate)r; return (FARPROC)n_FindOrCreate; }
+    }
     if (strcmp(n, "RoGetActivationFactory") == 0) {
         if (!o_RoGetActivationFactory) o_RoGetActivationFactory = (PRoGetActivationFactory)r;
         return (FARPROC)n_RoGetActivationFactory;
