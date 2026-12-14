@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Download, Gamepad2, MessageSquareWarning, Package, Settings, Swords } from 'lucide-react';
-import type { DownloadItem, Game } from '@shared/types';
+import { ArrowUpCircle, Download, Gamepad2, Loader2, MessageSquareWarning, Package, Settings, Swords } from 'lucide-react';
+import type { DownloadItem, Game, UpdateInfo } from '@shared/types';
+import { useAbrindo } from './abrindo';
 import { api } from './format';
 import { GameDetail } from './GameDetail';
 import { InstalledPage } from './InstalledPage';
@@ -28,6 +29,9 @@ export function App() {
   const [toasts, setToasts] = useState<{ id: number; text: string }[]>([]);
   const [feedback, setFeedback] = useState(false);
   const [downloads, setDownloads] = useState<DownloadItem[]>([]);
+  const [nova, setNova] = useState<UpdateInfo | null>(null);
+  const [atualizando, setAtualizando] = useState<number | null>(null);
+  const abrindo = useAbrindo();
 
   const reload = useCallback(async () => setGames(await api().listGames()), []);
 
@@ -39,10 +43,13 @@ export function App() {
 
   useEffect(() => {
     void reload();
+    // versão nova: botão fixo no menu (sem precisar ir às Configurações)
+    void api().checkUpdate().then((r) => setNova(r.info?.available ? r.info : null));
     let timer: number | undefined;
     const off = api().onEvent((e) => {
       if ((e.type === 'toast' || e.type === 'update-available') && e.message) toast(e.message);
-      if (e.type === 'update-progress') return;
+      if (e.type === 'update-available') void api().checkUpdate().then((r) => setNova(r.info?.available ? r.info : null));
+      if (e.type === 'update-progress') { if (e.progress != null) setAtualizando(e.progress); return; }
       // junta várias mudanças seguidas numa recarga só
       window.clearTimeout(timer);
       timer = window.setTimeout(() => void reload(), 300);
@@ -100,6 +107,15 @@ export function App() {
             </>
           )}
         </button>
+        {nova && (
+          <button className="update-btn" disabled={atualizando != null} title={nova.notes ?? ''} onClick={async () => {
+            setAtualizando(0);
+            const r = await api().installUpdate();
+            if (!r.ok) { toast(r.message ?? 'Não consegui atualizar'); setAtualizando(null); }
+          }}>
+            <ArrowUpCircle size={17} />{atualizando != null ? `Baixando ${Math.round(atualizando)}%` : `Atualizar para ${nova.latest}`}
+          </button>
+        )}
         <button className="feedback-btn" onClick={() => setFeedback(true)}><MessageSquareWarning size={17} />Feedback</button>
       </aside>
 
@@ -121,7 +137,12 @@ export function App() {
 
       <MainAccountModal onDone={reload} />
       {feedback && <FeedbackModal onClose={() => setFeedback(false)} onToast={toast} />}
-      <div className="toasts">{toasts.map((t) => <div key={t.id} className="toast">{t.text}</div>)}</div>
+      <div className="toasts">
+        {[...abrindo].filter(([id]) => !games.find((g) => g.id === id)?.running).map(([id, nome]) => (
+          <div key={`abrindo-${id}`} className="toast abrindo"><Loader2 size={16} className="gira" /><span>Abrindo <b>{nome}</b>… jogos grandes podem levar um tempo para aparecer.</span></div>
+        ))}
+        {toasts.map((t) => <div key={t.id} className="toast">{t.text}</div>)}
+      </div>
     </div>
   );
 }

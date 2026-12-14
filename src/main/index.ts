@@ -1,8 +1,8 @@
 // Processo principal: janela, bandeja, vigia de processos e IPC.
 import { homedir } from 'node:os';
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, protocol, shell, Tray } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, Notification, protocol, shell, Tray } from 'electron';
 import { existsSync, mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { Game, LauncherEvent, Settings } from '@shared/types';
 import { Db } from './db';
@@ -23,7 +23,10 @@ import { setExeWrapper } from './launch';
 import { appKey, TagService } from './tags';
 import { AccountGames } from './steam/accountGames';
 import { checkForUpdate, createShortcuts, downloadAndInstall, portableExe } from './updater';
-import type { UpdateInfo } from '@shared/types';
+import type { DesinstalarOpcoes, DesinstalarResultado, RestoItem, UpdateInfo } from '@shared/types';
+import type { GameRow } from './db';
+import { readLibraryFolders } from './steam/steamLibrary';
+import { ambientePadrao, apagarRestos, chaveExiste, lerEntradasDesinstalacao, procurarRestos, type Contexto, type JogoParaDesinstalar } from './uninstall';
 
 // NIWGL_DATA: pasta de dados alternativa (testes). NIWGL_SNAPSHOT: pasta onde o modo de teste salva
 // imagens renderizadas da própria página (fora da tela, sem capturar a tela do usuário).
@@ -165,6 +168,41 @@ function registerIpc() {
     return withRunning(db.getGame(id));
   });
   ipcMain.handle('games:remove', (_e, id: number) => { db.deleteGame(id); tracker.rebuildIndex(); });
+  ipcMain.handle('desinstalar:procurar', async (_e, id: number) => {
+    const r = db.rawGame(id);
+    if (!r) return { itens: [], message: 'Jogo não encontrado' };
+    if (tracker.runningIds().includes(id)) return { itens: [], message: 'Feche o jogo antes de desinstalar' };
+    const itens = await procurarRestos(jogoParaDesinstalar(r), contextoDesinstalar(id));
+    ultimaProcura.set(id, itens);
+    return { itens };
+  });
+  ipcMain.handle('desinstalar:apagar', async (_e, id: number, op: DesinstalarOpcoes): Promise<DesinstalarResultado> => {
+    const r = db.rawGame(id);
+    const itens = (ultimaProcura.get(id) ?? []).filter((x) => op.ids.includes(x.id));
+    if (!r) return { ok: false, apagados: 0, liberados: 0, falhas: [], message: 'Jogo não encontrado' };
+    if (tracker.runningIds().includes(id)) return { ok: false, apagados: 0, liberados: 0, falhas: [], message: 'Feche o jogo antes de desinstalar' };
+    // guarda o save (local + nuvem) antes de apagar, para poder jogar de novo um dia
+    let backup: string | undefined;
+    if (op.backupSave && savesApi && itens.some((x) => x.tipo === 'save' || (x.tipo === 'registro' && x.rotulo.startsWith('Save')))) {
+      try {
+        const b = await savesApi.saves.backup(r, 'desinstalacao');
+        if (b.status === 'sem-save') backup = 'nenhum save encontrado para guardar';
+        else {
+          const erros = await savesApi.saves.upload(r);
+          backup = erros.length ? `guardado no PC; nuvem: ${erros.join('; ')}` : 'guardado no PC e na nuvem';
+        }
+      } catch (e: any) {
+        return { ok: false, apagados: 0, liberados: 0, falhas: [], message: `Não apaguei nada: o backup do save falhou (${e?.message ?? e})` };
+      }
+    }
+    const res = await apagarRestos(itens, contextoDesinstalar(id), (url) => void shell.openExternal(url));
+    ultimaProcura.delete(id);
+    if (op.tirarDaBiblioteca) db.deleteGame(id);
+    else if (r.source !== 'steam' && r.install_dir && !existsSync(String(r.install_dir))) db.patchRaw(id, { missing: 1 });
+    tracker.rebuildIndex();
+    send({ type: 'library-changed' });
+    return { ok: !res.falhas.length, ...res, backup };
+  });
   ipcMain.handle('games:addManual', (_e, path: string) => {
     const id = library.addManual(path);
     tracker.rebuildIndex();
@@ -383,6 +421,34 @@ function registerIpc() {
   ipcMain.handle('app:shortcuts', (_e, w: { desktop: boolean; startMenu: boolean }) => createShortcuts(w));
 }
 
+const ultimaProcura = new Map<number, RestoItem[]>();
+
+function jogoParaDesinstalar(r: GameRow): JogoParaDesinstalar {
+  const loc = savesApi?.saves.locate(r);
+  const appId = r.steam_appid ?? r.metadata_appid;
+  return {
+    nome: String(r.name), fonte: String(r.source),
+    pasta: (r.install_dir as string) ?? null, exe: (r.exe_path as string) ?? null,
+    steamAppId: appId != null ? Number(appId) : null,
+    saves: loc?.patterns ?? [], savesRegistro: loc?.registry ?? [],
+  };
+}
+
+function contextoDesinstalar(id: number): Contexto {
+  const steam = library.steamPath();
+  const protegidas = [
+    ...library.watchedFolders(), DATA, app.getPath('userData'), dirname(portableExe() ?? process.execPath),
+    ...(steam ? readLibraryFolders(steam) : []), ...(accounts.own.dir ? [accounts.own.dir] : []),
+  ];
+  const outrosJogos = db.rawGames().filter((g) => Number(g.id) !== id && g.install_dir && !g.missing).map((g) => String(g.install_dir));
+  return {
+    amb: ambientePadrao(documentsDir()), protegidas, outrosJogos,
+    alvoAtalho: (lnk) => { try { return lnk.toLowerCase().endsWith('.lnk') ? shell.readShortcutLink(lnk).target : null; } catch { return null; } },
+    entradasDesinstalacao: lerEntradasDesinstalacao,
+    chaveExiste,
+  };
+}
+
 /** Primeira vez: traz tudo o que já existe (Playnite, Steam, pasta de repacks). */
 async function firstRun() {
   if (db.getSetting('firstRunDone', false)) return;
@@ -465,11 +531,21 @@ app.whenReady().then(async () => {
     const check = async () => {
       try {
         lastUpdate = await checkForUpdate();
-        if (lastUpdate.available) send({ type: 'update-available', message: `Versão ${lastUpdate.latest} disponível. Atualize em Configurações.` });
+        if (lastUpdate.available) {
+          send({ type: 'update-available', message: `Versão ${lastUpdate.latest} disponível: clique em "Atualizar" no menu da esquerda.` });
+          // aviso do Windows uma vez por versão (o launcher costuma ficar escondido na bandeja)
+          if (db.getSetting('versaoAvisada', '') !== lastUpdate.latest && Notification.isSupported()) {
+            db.setSetting('versaoAvisada', lastUpdate.latest);
+            const n = new Notification({ title: 'Niw Game Launcher: versão nova', body: `A versão ${lastUpdate.latest} está disponível. Clique para abrir e atualizar.` });
+            n.on('click', showWindow);
+            n.show();
+          }
+          tray?.setToolTip(`Niw Game Launcher (versão ${lastUpdate.latest} disponível)`);
+        }
       } catch { /* sem internet */ }
     };
     setTimeout(check, 20_000);
-    setInterval(check, 6 * 3600_000);
+    setInterval(check, 3 * 3600_000);
   }
 });
 

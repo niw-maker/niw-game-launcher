@@ -4,6 +4,8 @@ import { api, formatHours, formatLastPlayed, imgUrl } from './format';
 import { SavesPanel } from './SavesPanel';
 import { TagEditor, useTags } from './tagsUi';
 import { NiwInputJogo } from './NiwInputUi';
+import { DesinstalarModal } from './DesinstalarModal';
+import { abrirJogo, useAbrindo } from './abrindo';
 
 interface Props {
   game: Game;
@@ -18,6 +20,7 @@ export function GameDetail({ game, onBack, onChanged, onToast }: Props) {
   const [editing, setEditing] = useState(false);
   const [metaOpen, setMetaOpen] = useState(false);
   const [steam, setSteam] = useState<SteamStatus | null>(null);
+  const [desinstalando, setDesinstalando] = useState(false);
 
   useEffect(() => {
     if (game.source !== 'steam') return;
@@ -28,10 +31,8 @@ export function GameDetail({ game, onBack, onChanged, onToast }: Props) {
   const accId = game.steamAccount ?? game.steamOwner;
   const acc = steam?.accounts.find((a) => a.steamId64 === accId);
   const extraAccount = !!acc && !acc.isMainAccount;
-  const launch = async (online = false) => {
-    const r = await api().launchGame(game.id, { online });
-    if (!r.ok || r.message) onToast(r.message ?? 'Não consegui abrir');
-  };
+  const abrindo = useAbrindo().has(game.id) && !game.running;
+  const launch = (online = false) => void abrirJogo(game, onToast, { online });
 
   useEffect(() => {
     void api().daily(game.id, 30).then(setDaily);
@@ -60,7 +61,7 @@ export function GameDetail({ game, onBack, onChanged, onToast }: Props) {
       <div className="action-bar">
         {game.missing && game.source === 'steam' && game.steamAppId
           ? <button className="play" onClick={async () => { await api().steamInstall(game.steamAppId!); onToast('Pedido enviado à Steam. Quando terminar, o jogo aparece como instalado.'); }}>⤓ Instalar pela Steam</button>
-          : <button className="play" disabled={game.running} onClick={() => launch(false)}>{game.running ? '● Jogando' : extraAccount && acc?.inOwnSteam ? '▶ Jogar (offline)' : '▶ Jogar'}</button>}
+          : <button className="play" disabled={game.running || abrindo} onClick={() => launch(false)}>{game.running ? '● Jogando' : abrindo ? '⏳ Abrindo…' : extraAccount && acc?.inOwnSteam ? '▶ Jogar (offline)' : '▶ Jogar'}</button>}
         {extraAccount && acc?.inOwnSteam && !game.running && <button title="Abre a Steam online nesta conta, por exemplo para renovar o Denuvo" onClick={() => launch(true)}>Abrir online</button>}
         <div className="stat"><span>Tempo de jogo</span><b>{formatHours(game.playtimeSeconds)}</b></div>
         <div className="stat"><span>Últimas 2 semanas</span><b>{formatHours(game.recentSeconds)}</b></div>
@@ -128,12 +129,15 @@ export function GameDetail({ game, onBack, onChanged, onToast }: Props) {
             <button onClick={() => setMetaOpen(true)}>Corrigir capa e dados</button>
             <button onClick={() => update({ hidden: !game.hidden })}>{game.hidden ? 'Mostrar' : 'Ocultar'}</button>
             <button onClick={() => update({ trackPlaytime: !game.trackPlaytime })}>{game.trackPlaytime ? 'Não contar horas' : 'Contar horas'}</button>
+            {(!game.missing || game.source === 'steam') && <button className="danger" onClick={() => setDesinstalando(true)}>Desinstalar…</button>}
             <button className="danger" onClick={async () => { await api().removeGame(game.id); onBack(); onChanged(); }}>Remover da biblioteca</button>
           </div>
           {editing && <EditForm game={game} onSave={async (p) => { await update(p); setEditing(false); }} />}
         </div>
       </div>
 
+      {desinstalando && <DesinstalarModal game={game} onToast={onToast} onClose={() => setDesinstalando(false)}
+        onDone={(saiu) => { setDesinstalando(false); onChanged(); if (saiu) onBack(); }} />}
       {metaOpen && <MetadataDialog game={game} onClose={() => setMetaOpen(false)} onApplied={() => { setMetaOpen(false); onChanged(); }} />}
     </div>
   );

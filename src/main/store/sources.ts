@@ -1,11 +1,22 @@
 // Fontes no formato do Hydra: { name, downloads: [{ title, uris[], uploadDate, fileSize }] }.
-import { cpSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { StoreGroup, StoreOption, StoreSource } from '@shared/types';
 import type { Db } from '../db';
 import { cleanGameName, normalizeName } from '../library/names';
 import { readLevelDb } from './leveldb';
+
+/**
+ * Copia um banco LevelDB mesmo com o programa dono aberto: o arquivo LOCK fica travado por ele (e não tem dados),
+ * então é pulado; os outros arquivos podem ser lidos normalmente.
+ */
+export function copiaBancoAberto(origem: string, destino: string) {
+  for (const nome of readdirSync(origem)) {
+    if (nome === 'LOCK') continue;
+    try { copyFileSync(join(origem, nome), join(destino, nome)); } catch { /* arquivo de passagem travado: o resto basta */ }
+  }
+}
 
 /** API pública que o próprio Hydra usa para buscar as opções de download das fontes. */
 export const HYDRA_API = 'https://hydra-api-us-east-1.losbroxas.org';
@@ -140,7 +151,7 @@ export class StoreSources {
     if (!existsSync(hydraDbDir)) throw new Error('Banco do Hydra não encontrado');
     const tmp = mkdtempSync(join(tmpdir(), 'niwgl-hydra-'));
     try {
-      cpSync(hydraDbDir, tmp, { recursive: true });
+      copiaBancoAberto(hydraDbDir, tmp);
       let n = 0;
       for (const [k, v] of readLevelDb(tmp)) {
         if (!k.startsWith('!downloadSources!')) continue;

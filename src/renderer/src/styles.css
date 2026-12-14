@@ -414,3 +414,20 @@ button.primary { box-shadow: 0 4px 18px var(--glow); }
 .niw-stick { position: relative; width: 84px; height: 84px; border-radius: 50%; background: rgba(255,255,255,.04); border: 1px solid var(--line2); }
 .niw-stick.on { border-color: var(--accent); box-shadow: 0 0 12px rgba(244,114,182,.5); }
 .niw-stick .dot { position: absolute; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%; background: var(--accent2); box-shadow: 0 0 10px rgba(249,168,212,.7); }
+
+/* Desinstalar */
+.modal.desinstalar { width: 680px; }
+.des-lista { display: flex; flex-direction: column; gap: 10px; margin: 10px 0; max-height: 46vh; overflow: auto; }
+.des-grupo-titulo { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin-bottom: 4px; }
+.des-item { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; padding: 6px 8px; border-radius: 8px; cursor: pointer; }
+.des-item:hover { background: var(--bg); }
+.des-texto { display: flex; flex-direction: column; min-width: 0; }
+.des-caminho { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.des-tam { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.des-resultado ul { margin: 6px 0; padding-left: 18px; }
+
+/* Atualização no menu e "Abrindo…" */
+.update-btn { margin-top: 10px; justify-content: center; font-family: var(--display); color: #2a0a1c; background: linear-gradient(135deg, var(--accent), var(--accent2)); border: 0; box-shadow: 0 4px 18px var(--glow); }
+.toast.abrindo { display: flex; gap: 10px; align-items: center; }
+.gira { animation: gira 1s linear infinite; flex-shrink: 0; }
+@keyframes gira { to { transform: rotate(360deg); } }

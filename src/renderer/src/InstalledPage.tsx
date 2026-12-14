@@ -3,15 +3,14 @@ import { Play, Zap } from 'lucide-react';
 import type { Game } from '@shared/types';
 import { api, formatHours, formatLastPlayed, imgUrl } from './format';
 import { LibraryView } from './GameGrid';
+import { abrirJogo, useAbrindo } from './abrindo';
 
 export function InstalledPage({ games, onOpen, onToast }: { games: Game[]; onOpen: (id: number) => void; onToast: (t: string) => void }) {
   const recent = games.filter((g) => g.lastPlayed && !g.missing && !g.hidden && g.trackPlaytime)
     .sort((a, b) => (b.lastPlayed ?? 0) - (a.lastPlayed ?? 0));
   const top = recent[0];
-  const launch = async (g: Game) => {
-    const r = await api().launchGame(g.id);
-    if (!r.ok || r.message) onToast(r.message ?? 'Não consegui abrir');
-  };
+  const abrindo = useAbrindo();
+  const launch = (g: Game) => void abrirJogo(g, onToast);
   const installedCount = games.filter((g) => !g.missing && !g.hidden).length;
   const hours = Math.round(games.reduce((a, g) => a + g.playtimeSeconds, 0) / 3600);
 
@@ -25,7 +24,7 @@ export function InstalledPage({ games, onOpen, onToast }: { games: Game[]; onOpe
             <h1>{top.name}</h1>
             <p>{top.running ? 'Rodando agora' : `${formatHours(top.playtimeSeconds)} jogadas · última vez ${formatLastPlayed(top.lastPlayed).toLowerCase()}`}</p>
             <div className="row">
-              <button className="cta" onClick={() => launch(top)} disabled={top.running}><Play size={18} fill="currentColor" /> {top.running ? 'Jogando' : 'Continuar'}</button>
+              <button className="cta" onClick={() => launch(top)} disabled={top.running || abrindo.has(top.id)}><Play size={18} fill="currentColor" /> {top.running ? 'Jogando' : abrindo.has(top.id) ? 'Abrindo…' : 'Continuar'}</button>
               <button className="ghost-btn" onClick={() => onOpen(top.id)}>Detalhes</button>
             </div>
           </div>

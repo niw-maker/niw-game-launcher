@@ -1,8 +1,9 @@
-import { cpSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { readLevelDb, snappyDecompress } from '../src/main/store/leveldb';
+import { copiaBancoAberto } from '../src/main/store/sources';
 
 describe('LevelDB', () => {
   it('Snappy: literal e cópia', () => {
@@ -15,7 +16,7 @@ describe('LevelDB', () => {
   it.skipIf(!existsSync(hydra))('lê as fontes do Hydra a partir de uma cópia', () => {
     const tmp = mkdtempSync(join(tmpdir(), 'niwgl-hydra-'));
     try {
-      cpSync(hydra, tmp, { recursive: true });
+      copiaBancoAberto(hydra, tmp);
       const db = readLevelDb(tmp);
       const sources = [...db].filter(([k]) => k.startsWith('!downloadSources!')).map(([, v]) => JSON.parse(v.toString('utf8')));
       expect(sources.length).toBeGreaterThan(0);

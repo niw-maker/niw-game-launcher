@@ -273,6 +273,21 @@ export interface NiwInputLeitura {
   posicoes: (null | { b: number; lt: number; rt: number; lx: number; ly: number; rx: number; ry: number })[];
 }
 
+/** Um resto do jogo encontrado pela desinstalação (pasta, save, dados, registro, atalho). */
+export type RestoTipo = 'pasta-jogo' | 'steam' | 'save' | 'dados' | 'registro' | 'atalho';
+export interface RestoItem {
+  id: string;
+  tipo: RestoTipo;
+  caminho: string;
+  rotulo: string;
+  bytes: number;
+  /** precisa de permissão de administrador (o Windows pede uma vez para todos) */
+  admin: boolean;
+  marcado: boolean;
+}
+export interface DesinstalarOpcoes { ids: string[]; backupSave: boolean; tirarDaBiblioteca: boolean }
+export interface DesinstalarResultado { ok: boolean; apagados: number; liberados: number; falhas: string[]; backup?: string; message?: string }
+
 export interface LauncherEvent {
   type: 'library-changed' | 'game-started' | 'game-stopped' | 'toast' | 'steam-changed' | 'saves-changed' | 'downloads-changed' | 'store-changed' | 'update-available' | 'update-progress' | 'ludusavi' | 'deps' | 'niwinput-teste';
   gameId?: number;
@@ -305,6 +320,9 @@ export interface Api {
   setAppFlag(appId: number, flag: 'favorite' | 'completed', on: boolean, name?: string): Promise<void>;
   steamInstall(appId: number): Promise<void>;
   removeGame(id: number): Promise<void>;
+  /** Procura tudo o que o jogo deixou no PC (não apaga nada). */
+  desinstalarProcurar(id: number): Promise<{ itens: RestoItem[]; message?: string }>;
+  desinstalar(id: number, opcoes: DesinstalarOpcoes): Promise<DesinstalarResultado>;
   addGameManual(exePath: string): Promise<Game | null>;
   pickExe(): Promise<string | null>;
   pickFolder(): Promise<string | null>;

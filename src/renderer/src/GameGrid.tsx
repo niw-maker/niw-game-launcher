@@ -4,10 +4,12 @@ import { CheckCircle2, Play, Plus, Search, Star } from 'lucide-react';
 import type { Game } from '@shared/types';
 import { api, formatHours, formatLastPlayed, imgUrl } from './format';
 import { matches, TagFilterBar, useTags, type TagFilter } from './tagsUi';
+import { abrirJogo, useAbrindo } from './abrindo';
 
 type Sort = 'ultimo' | 'nome' | 'horas' | 'adicionado';
 
 export function GameCard({ g, onOpen, onToast }: { g: Game; onOpen: (id: number) => void; onToast: (t: string) => void }) {
+  const abrindo = useAbrindo().has(g.id) && !g.running;
   return (
     <div className={`card ${g.running ? 'is-running' : ''} ${g.missing ? 'is-missing' : ''}`} onClick={() => onOpen(g.id)} title={g.name}>
       <div className="cover">
@@ -19,13 +21,12 @@ export function GameCard({ g, onOpen, onToast }: { g: Game; onOpen: (id: number)
         {!g.missing && (
           <button className="play-mini" title="Jogar" onClick={async (e) => {
             e.stopPropagation();
-            const r = await api().launchGame(g.id);
-            if (!r.ok || r.message) onToast(r.message ?? 'Não consegui abrir');
-          }}><Play size={18} fill="currentColor" /></button>
+            void abrirJogo(g, onToast);
+          }} disabled={abrindo}><Play size={18} fill="currentColor" /></button>
         )}
       </div>
       <div className="card-name">{g.name}</div>
-      <div className="card-sub">{g.running ? 'Jogando agora' : g.missing ? 'Não instalado' : `${formatHours(g.playtimeSeconds)} · ${formatLastPlayed(g.lastPlayed)}`}</div>
+      <div className="card-sub">{g.running ? 'Jogando agora' : abrindo ? 'Abrindo…' : g.missing ? 'Não instalado' : `${formatHours(g.playtimeSeconds)} · ${formatLastPlayed(g.lastPlayed)}`}</div>
     </div>
   );
 }
