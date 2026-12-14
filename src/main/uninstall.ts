@@ -1,11 +1,14 @@
-// Desinstalação sem restos: acha tudo o que o jogo deixou no PC (pasta, saves, dados em AppData/Documentos,
-// pastas dos emuladores de Steam, registro do Windows e atalhos), mostra a lista e apaga o que o usuário marcar.
+// Desinstalação sem restos: acha tudo o que o jogo deixou no PC (pasta, dados em AppData/Documentos, registro do
+// Windows e atalhos), mostra a lista e apaga o que o usuário marcar.
+// Saves NUNCA são apagados (se o launcher errar, a pessoa perderia o progresso sem perceber):
+// - saves conhecidos, pastas de emuladores, My Games, Saved Games e qualquer pasta que pareça ter save ficam ("mantidos");
+// - saves achados dentro da pasta do jogo são copiados para "Saves guardados" antes de a pasta ser apagada.
 // Nada é apagado fora de pastas conhecidas de jogos/dados; pastas de sistema e pastas de repacks inteiras ficam de fora.
 import { execFile } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { lstat, readdir, rm, rmdir } from 'node:fs/promises';
+import { cp, lstat, readdir, rm, rmdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import { promisify } from 'node:util';
 import { cleanGameName, normalizeName } from './library/names';
 import type { RestoItem, RestoTipo } from '@shared/types';
@@ -55,6 +58,8 @@ export interface Contexto {
   outrosJogos: string[];
   /** lê o destino de um atalho .lnk (no Electron: shell.readShortcutLink) */
   alvoAtalho: (lnk: string) => string | null;
+  /** para onde vão os saves achados dentro da pasta do jogo antes de ela ser apagada */
+  pastaSavesGuardados: string;
   /** entradas de desinstalação do Windows (Painel de Controle) */
   entradasDesinstalacao: () => Promise<EntradaDesinstalacao[]>;
   /** a chave existe no registro? */
@@ -109,6 +114,40 @@ async function tamanho(p: string, limite = Date.now() + 15_000): Promise<number>
   return total;
 }
 
+const PASTA_SAVE = /^(saves?|savegames?|save ?data|save ?files?|saved ?games|savedgames|profiles?|userdata|remote|gamesaves?|storage)$/i;
+const ARQ_SAVE = /\.(sav|save|savegame|sl2|ess|fos|rsg|profile)$/i;
+
+/**
+ * Procura coisas com cara de save dentro de uma pasta: subpastas com nome de save (Saves, SaveGames, SaveData…)
+ * e arquivos .sav/.save/.sl2… Não desce nas pastas achadas. Limite de itens para não travar em pastas gigantes.
+ */
+export function achaSaves(pasta: string, limite = 20_000): string[] {
+  const achados: string[] = [];
+  let vistos = 0;
+  const anda = (p: string, prof: number) => {
+    if (prof > 8 || vistos > limite) return;
+    let ents;
+    try { ents = readdirSync(p, { withFileTypes: true }); } catch { return; }
+    for (const e of ents) {
+      vistos++;
+      const c = join(p, e.name);
+      if (e.isDirectory()) { if (PASTA_SAVE.test(e.name)) achados.push(c); else anda(c, prof + 1); }
+      else if (ARQ_SAVE.test(e.name)) achados.push(c);
+    }
+  };
+  anda(pasta, 0);
+  return achados;
+}
+
+/** Copia os saves de dentro da pasta do jogo para um lugar seguro, mantendo os caminhos relativos. */
+export async function guardaSaves(pastaJogo: string, saves: string[], destinoBase: string, nomeJogo: string): Promise<string | null> {
+  if (!saves.length) return null;
+  const data = new Date().toISOString().slice(0, 10);
+  const destino = join(destinoBase, `${nomeJogo.replace(/[<>:"/\\|?*]+/g, ' ').trim()} (${data})`);
+  for (const s of saves) await cp(s, join(destino, relative(pastaJogo, s)), { recursive: true, force: true });
+  return destino;
+}
+
 /** Pode apagar esta pasta/arquivo? Nunca pastas de sistema, raízes de disco, pastas protegidas ou que contenham outro jogo. */
 export function podeApagar(p: string, ctx: Contexto): boolean {
   const n = norm(p);
@@ -129,51 +168,62 @@ export function podeApagar(p: string, ctx: Contexto): boolean {
 export async function procurarRestos(j: JogoParaDesinstalar, ctx: Contexto): Promise<RestoItem[]> {
   const itens: RestoItem[] = [];
   const vistos = new Set<string>();
-  const add = async (tipo: RestoTipo, caminho: string, rotulo: string, opts: { admin?: boolean; marcado?: boolean; registro?: boolean } = {}) => {
+  const add = async (tipo: RestoTipo, caminho: string, rotulo: string, opts: { admin?: boolean; registro?: boolean; mantido?: string } = {}) => {
     const k = norm(caminho);
     if (vistos.has(k)) return;
-    if (!opts.registro && !podeApagar(caminho, ctx)) return;
-    if (!opts.registro && j.pasta && tipo !== 'pasta-jogo' && dentro(caminho, j.pasta)) return; // já sai com a pasta do jogo
+    if (!opts.registro && !opts.mantido && !podeApagar(caminho, ctx)) return;
+    if (!opts.registro && j.pasta && tipo !== 'pasta-jogo' && dentro(caminho, j.pasta)) return; // já está na pasta do jogo
     vistos.add(k);
-    itens.push({ id: `${tipo}:${k}`, tipo, caminho, rotulo, bytes: opts.registro ? 0 : await tamanho(caminho), admin: !!opts.admin, marcado: opts.marcado ?? true });
+    itens.push({ id: `${tipo}:${k}`, tipo, caminho, rotulo, bytes: opts.registro ? 0 : await tamanho(caminho), admin: !!opts.admin, marcado: !opts.mantido, mantido: opts.mantido });
   };
   const a = ctx.amb;
+  // saves: aparecem na lista como "mantidos" e nunca são apagados
+  const savesConhecidos = j.saves.filter((s) => existsSync(s));
+  const temSave = (p: string) => savesConhecidos.some((s) => dentro(s, p) || dentro(p, s)) || achaSaves(p).length > 0;
+  const MANTIDO = 'tem save: nunca é apagado';
+  const addDados = (p: string, sempreSave = false) => sempreSave || temSave(p)
+    ? add('save', p, 'Pasta com save', { mantido: MANTIDO })
+    : add('dados', p, 'Dados e configurações');
 
   // 1. a pasta do jogo (jogos da Steam são desinstalados pela própria Steam)
   if (j.fonte === 'steam' && j.steamAppId) {
     itens.push({ id: `steam:${j.steamAppId}`, tipo: 'steam', caminho: `steam://uninstall/${j.steamAppId}`, rotulo: 'Desinstalar pela Steam (ela confirma e apaga a pasta do jogo)', bytes: j.pasta && existsSync(j.pasta) ? await tamanho(j.pasta) : 0, admin: false, marcado: true });
     if (j.pasta) vistos.add(norm(j.pasta));
   } else if (j.pasta && existsSync(j.pasta)) {
-    await add('pasta-jogo', j.pasta, 'Pasta do jogo', { admin: dentro(j.pasta, 'C:\\Program Files') || dentro(j.pasta, 'C:\\Program Files (x86)') });
+    const n = savesNaPasta(j.pasta, savesConhecidos).length;
+    await add('pasta-jogo', j.pasta, n ? `Pasta do jogo (${n === 1 ? 'o save achado dentro dela é copiado' : `os ${n} saves achados dentro dela são copiados`} para "Saves guardados" antes)` : 'Pasta do jogo',
+      { admin: dentro(j.pasta, 'C:\\Program Files') || dentro(j.pasta, 'C:\\Program Files (x86)') });
   }
 
-  // 2. saves (os que o motor de saves conhece: manifesto do Ludusavi, emuladores de Steam, caminhos manuais)
-  for (const s of j.saves) if (existsSync(s)) await add('save', s, 'Save do jogo');
-  for (const k of j.savesRegistro) if (/^HKCU\\/i.test(k) && await ctx.chaveExiste(k)) await add('registro', k, 'Save no registro do Windows', { registro: true });
+  // 2. saves conhecidos (manifesto do Ludusavi, emuladores de Steam, caminhos manuais): ficam
+  for (const s of savesConhecidos) await add('save', s, 'Save do jogo', { mantido: MANTIDO });
+  for (const k of j.savesRegistro) if (/^HKCU\\/i.test(k) && await ctx.chaveExiste(k)) await add('registro', k, 'Save no registro do Windows', { registro: true, mantido: MANTIDO });
 
-  // 3. pastas de dados com o nome do jogo (configurações, logs, caches, saves que o manifesto não conhece)
+  // 3. pastas de dados com o nome do jogo (configurações, logs, caches); as que têm save ficam
   const { nomes, unity } = nomesDoJogo(j);
   const raizes = [a.appData, a.localAppData, a.documents, join(a.documents, 'My Games'), a.savedGames, join(a.publicDir, 'Documents')];
   for (const r of raizes) {
     let ents: string[] = [];
     try { ents = readdirSync(r, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name); } catch { continue; }
-    for (const e of ents) if (nomes.has(chaveNome(e))) await add('dados', join(r, e), 'Dados e configurações');
+    const sempreSave = norm(r) === norm(join(a.documents, 'My Games')) || norm(r) === norm(a.savedGames);
+    for (const e of ents) if (nomes.has(chaveNome(e))) await addDados(join(r, e), sempreSave);
   }
   // LocalLow\<empresa>\<produto> (Unity) e qualquer LocalLow\*\<nome>
   try {
     for (const emp of readdirSync(a.localLow, { withFileTypes: true }).filter((e) => e.isDirectory())) {
-      if (nomes.has(chaveNome(emp.name))) { await add('dados', join(a.localLow, emp.name), 'Dados e configurações'); continue; }
+      if (nomes.has(chaveNome(emp.name))) { await addDados(join(a.localLow, emp.name)); continue; }
       let prods: string[] = [];
       try { prods = readdirSync(join(a.localLow, emp.name)); } catch { continue; }
       for (const p of prods) {
         const exato = unity && chaveNome(emp.name) === chaveNome(unity.empresa) && chaveNome(p) === chaveNome(unity.produto);
-        if (exato || nomes.has(chaveNome(p))) await add('dados', join(a.localLow, emp.name, p), 'Dados e configurações');
+        if (exato || nomes.has(chaveNome(p))) await addDados(join(a.localLow, emp.name, p));
       }
     }
   } catch { /* sem LocalLow */ }
   if (unity) {
+    // o Unity guarda ali as PlayerPrefs, que muitos jogos usam como save: fica
     const k = `HKCU\\Software\\${unity.empresa}\\${unity.produto}`;
-    if (await ctx.chaveExiste(k)) await add('registro', k, 'Configurações no registro do Windows (Unity)', { registro: true });
+    if (await ctx.chaveExiste(k)) await add('registro', k, 'Dados do jogo no registro do Windows (Unity)', { registro: true, mantido: 'pode ter o progresso do jogo: nunca é apagado' });
   }
 
   // 4. entradas de "Programas instalados" que apontam para a pasta do jogo
@@ -199,6 +249,13 @@ export async function procurarRestos(j: JogoParaDesinstalar, ctx: Contexto): Pro
     }
   }
   return itens;
+}
+
+/** Saves dentro da pasta do jogo: os parecidos com save e os conhecidos pelo motor de saves. */
+export function savesNaPasta(pastaJogo: string, savesConhecidos: string[]): string[] {
+  const todos = [...achaSaves(pastaJogo), ...savesConhecidos.filter((s) => dentro(s, pastaJogo) && norm(s) !== norm(pastaJogo))];
+  // tira os que já estão dentro de outro da lista
+  return todos.filter((s, i) => !todos.some((o, k) => k !== i && norm(o) !== norm(s) && dentro(s, o)) && todos.findIndex((o) => norm(o) === norm(s)) === i);
 }
 
 function listaAtalhos(base: string, prof = 0): string[] {
@@ -228,16 +285,31 @@ export async function chaveExiste(chave: string): Promise<boolean> {
   try { await run('reg', ['query', chave], { windowsHide: true, timeout: 15_000 }); return true; } catch { return false; }
 }
 
-export interface ResultadoRemocao { apagados: number; liberados: number; falhas: string[] }
+export interface ResultadoRemocao { apagados: number; liberados: number; falhas: string[]; savesGuardados?: string }
 
-/** Apaga os itens escolhidos. Os que precisam de administrador vão juntos num só pedido de permissão do Windows. */
-export async function apagarRestos(itens: RestoItem[], ctx: Contexto, abrirSteam: (url: string) => void): Promise<ResultadoRemocao> {
+/**
+ * Apaga os itens escolhidos. Os que precisam de administrador vão juntos num só pedido de permissão do Windows.
+ * Saves nunca: itens "mantidos" são recusados, pastas de dados são conferidas de novo e os saves de dentro da pasta
+ * do jogo são copiados antes (se a cópia falhar, a pasta do jogo não é apagada).
+ */
+export async function apagarRestos(itens: RestoItem[], ctx: Contexto, abrirSteam: (url: string) => void, j: JogoParaDesinstalar): Promise<ResultadoRemocao> {
   const res: ResultadoRemocao = { apagados: 0, liberados: 0, falhas: [] };
   const admin: RestoItem[] = [];
   const pais = new Set<string>();
+  const savesConhecidos = j.saves.filter((s) => existsSync(s));
   for (const it of itens) {
+    if (it.mantido || it.tipo === 'save') continue;
     if (it.tipo === 'steam') { abrirSteam(it.caminho); res.apagados++; continue; }
     if (it.tipo !== 'registro' && !podeApagar(it.caminho, ctx)) { res.falhas.push(`${it.caminho}: protegido, não apaguei`); continue; }
+    if (it.tipo === 'dados' && (achaSaves(it.caminho).length || savesConhecidos.some((s) => dentro(s, it.caminho)))) {
+      res.falhas.push(`${it.caminho}: tem save, deixei como está`); continue;
+    }
+    if (it.tipo === 'pasta-jogo') {
+      try {
+        const g = await guardaSaves(it.caminho, savesNaPasta(it.caminho, savesConhecidos), ctx.pastaSavesGuardados, j.nome);
+        if (g) res.savesGuardados = g;
+      } catch (e: any) { res.falhas.push(`${it.caminho}: não consegui copiar os saves de dentro dela (${e?.code ?? e?.message ?? e}), então não apaguei a pasta`); continue; }
+    }
     if (it.admin) { admin.push(it); continue; }
     try {
       if (it.tipo === 'registro') await run('reg', ['delete', it.caminho, '/f'], { windowsHide: true, timeout: 15_000 });

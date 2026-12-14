@@ -284,9 +284,11 @@ export interface RestoItem {
   /** precisa de permissão de administrador (o Windows pede uma vez para todos) */
   admin: boolean;
   marcado: boolean;
+  /** motivo para nunca apagar (saves): aparece na lista, mas não dá para marcar */
+  mantido?: string;
 }
-export interface DesinstalarOpcoes { ids: string[]; backupSave: boolean; tirarDaBiblioteca: boolean }
-export interface DesinstalarResultado { ok: boolean; apagados: number; liberados: number; falhas: string[]; backup?: string; message?: string }
+export interface DesinstalarOpcoes { ids: string[]; tirarDaBiblioteca: boolean }
+export interface DesinstalarResultado { ok: boolean; apagados: number; liberados: number; falhas: string[]; savesGuardados?: string; message?: string }
 
 export interface LauncherEvent {
   type: 'library-changed' | 'game-started' | 'game-stopped' | 'toast' | 'steam-changed' | 'saves-changed' | 'downloads-changed' | 'store-changed' | 'update-available' | 'update-progress' | 'ludusavi' | 'deps' | 'niwinput-teste';

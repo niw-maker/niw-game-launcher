@@ -431,3 +431,4 @@ button.primary { box-shadow: 0 4px 18px var(--glow); }
 .toast.abrindo { display: flex; gap: 10px; align-items: center; }
 .gira { animation: gira 1s linear infinite; flex-shrink: 0; }
 @keyframes gira { to { transform: rotate(360deg); } }
+.des-mantidos .des-item { cursor: default; } .des-mantidos svg { color: var(--accent2); margin-left: 2px; }

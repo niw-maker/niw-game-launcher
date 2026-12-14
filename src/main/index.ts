@@ -181,27 +181,15 @@ function registerIpc() {
     const itens = (ultimaProcura.get(id) ?? []).filter((x) => op.ids.includes(x.id));
     if (!r) return { ok: false, apagados: 0, liberados: 0, falhas: [], message: 'Jogo não encontrado' };
     if (tracker.runningIds().includes(id)) return { ok: false, apagados: 0, liberados: 0, falhas: [], message: 'Feche o jogo antes de desinstalar' };
-    // guarda o save (local + nuvem) antes de apagar, para poder jogar de novo um dia
-    let backup: string | undefined;
-    if (op.backupSave && savesApi && itens.some((x) => x.tipo === 'save' || (x.tipo === 'registro' && x.rotulo.startsWith('Save')))) {
-      try {
-        const b = await savesApi.saves.backup(r, 'desinstalacao');
-        if (b.status === 'sem-save') backup = 'nenhum save encontrado para guardar';
-        else {
-          const erros = await savesApi.saves.upload(r);
-          backup = erros.length ? `guardado no PC; nuvem: ${erros.join('; ')}` : 'guardado no PC e na nuvem';
-        }
-      } catch (e: any) {
-        return { ok: false, apagados: 0, liberados: 0, falhas: [], message: `Não apaguei nada: o backup do save falhou (${e?.message ?? e})` };
-      }
-    }
-    const res = await apagarRestos(itens, contextoDesinstalar(id), (url) => void shell.openExternal(url));
+    // saves nunca são apagados; por garantia, também vai uma cópia para o histórico de saves do launcher
+    if (savesApi) await savesApi.saves.backup(r, 'desinstalacao').then(() => savesApi?.saves.upload(r)).catch(() => undefined);
+    const res = await apagarRestos(itens, contextoDesinstalar(id), (url) => void shell.openExternal(url), jogoParaDesinstalar(r));
     ultimaProcura.delete(id);
     if (op.tirarDaBiblioteca) db.deleteGame(id);
     else if (r.source !== 'steam' && r.install_dir && !existsSync(String(r.install_dir))) db.patchRaw(id, { missing: 1 });
     tracker.rebuildIndex();
     send({ type: 'library-changed' });
-    return { ok: !res.falhas.length, ...res, backup };
+    return { ok: !res.falhas.length, ...res };
   });
   ipcMain.handle('games:addManual', (_e, path: string) => {
     const id = library.addManual(path);
@@ -438,11 +426,13 @@ function contextoDesinstalar(id: number): Contexto {
   const steam = library.steamPath();
   const protegidas = [
     ...library.watchedFolders(), DATA, app.getPath('userData'), dirname(portableExe() ?? process.execPath),
+    join(documentsDir(), 'NiwGameLauncher', 'Saves guardados'),
     ...(steam ? readLibraryFolders(steam) : []), ...(accounts.own.dir ? [accounts.own.dir] : []),
   ];
   const outrosJogos = db.rawGames().filter((g) => Number(g.id) !== id && g.install_dir && !g.missing).map((g) => String(g.install_dir));
   return {
     amb: ambientePadrao(documentsDir()), protegidas, outrosJogos,
+    pastaSavesGuardados: join(documentsDir(), 'NiwGameLauncher', 'Saves guardados'),
     alvoAtalho: (lnk) => { try { return lnk.toLowerCase().endsWith('.lnk') ? shell.readShortcutLink(lnk).target : null; } catch { return null; } },
     entradasDesinstalacao: lerEntradasDesinstalacao,
     chaveExiste,

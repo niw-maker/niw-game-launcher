@@ -1,13 +1,12 @@
 // Janela "Desinstalar": procura tudo o que o jogo deixou no PC, mostra a lista com tamanhos e apaga o que estiver marcado.
 import { useEffect, useMemo, useState } from 'react';
-import { Trash2, X } from 'lucide-react';
+import { Lock, Trash2, X } from 'lucide-react';
 import type { DesinstalarResultado, Game, RestoItem, RestoTipo } from '@shared/types';
 import { api } from './format';
 
 const GRUPOS: { tipo: RestoTipo; titulo: string }[] = [
   { tipo: 'steam', titulo: 'Jogo da Steam' },
   { tipo: 'pasta-jogo', titulo: 'Jogo' },
-  { tipo: 'save', titulo: 'Saves' },
   { tipo: 'dados', titulo: 'Dados e configurações' },
   { tipo: 'registro', titulo: 'Registro do Windows' },
   { tipo: 'atalho', titulo: 'Atalhos' },
@@ -24,7 +23,6 @@ export function DesinstalarModal({ game, onClose, onDone, onToast }: { game: Gam
   const [itens, setItens] = useState<RestoItem[] | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [marcados, setMarcados] = useState<Set<string>>(new Set());
-  const [backup, setBackup] = useState(true);
   const [tirar, setTirar] = useState(false);
   const [apagando, setApagando] = useState(false);
   const [res, setRes] = useState<DesinstalarResultado | null>(null);
@@ -33,13 +31,13 @@ export function DesinstalarModal({ game, onClose, onDone, onToast }: { game: Gam
     void api().desinstalarProcurar(game.id).then((r) => {
       if (r.message) setErro(r.message);
       setItens(r.itens);
-      setMarcados(new Set(r.itens.filter((x) => x.marcado).map((x) => x.id)));
+      setMarcados(new Set(r.itens.filter((x) => x.marcado && !x.mantido).map((x) => x.id)));
     });
   }, [game.id]);
 
-  const escolhidos = useMemo(() => (itens ?? []).filter((x) => marcados.has(x.id)), [itens, marcados]);
+  const escolhidos = useMemo(() => (itens ?? []).filter((x) => marcados.has(x.id) && !x.mantido), [itens, marcados]);
+  const mantidos = (itens ?? []).filter((x) => x.mantido);
   const total = escolhidos.reduce((s, x) => s + x.bytes, 0);
-  const temSave = escolhidos.some((x) => x.tipo === 'save' || (x.tipo === 'registro' && x.rotulo.startsWith('Save')));
   const precisaAdmin = escolhidos.some((x) => x.admin);
   const alterna = (id: string) => setMarcados((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
 
@@ -54,7 +52,8 @@ export function DesinstalarModal({ game, onClose, onDone, onToast }: { game: Gam
         {res ? (
           <div className="des-resultado">
             <p><b>{res.apagados}</b> {res.apagados === 1 ? 'item apagado' : 'itens apagados'}{res.liberados > 0 && <> · <b>{tamanhoTxt(res.liberados)}</b> liberados</>}.</p>
-            {res.backup && <p className="muted small">Save: {res.backup}.</p>}
+            {res.savesGuardados && <p className="small">Os saves que estavam dentro da pasta do jogo foram copiados para:<br /><span className="des-caminho">{res.savesGuardados}</span></p>}
+            {mantidos.length > 0 && <p className="muted small">Os saves fora da pasta do jogo continuam onde estavam.</p>}
             {res.message && <p className="warn small">{res.message}</p>}
             {res.falhas.length > 0 && <div className="warn small">Não consegui apagar:<ul>{res.falhas.map((f) => <li key={f}>{f}</li>)}</ul></div>}
             <div className="row" style={{ justifyContent: 'flex-end' }}><button className="primary" onClick={() => onDone(tirar)}>Fechar</button></div>
@@ -65,11 +64,11 @@ export function DesinstalarModal({ game, onClose, onDone, onToast }: { game: Gam
           <p className="warn">{erro}</p>
         ) : (
           <>
-            <p className="muted small">Isto é o que o jogo deixou no PC. Desmarque o que quiser manter. É apagado de vez, sem passar pela Lixeira.</p>
+            <p className="muted small">Isto é o que o jogo deixou no PC. Desmarque o que quiser manter. É apagado de vez, sem passar pela Lixeira. <b>Saves nunca são apagados.</b></p>
             {!itens.length && <p>Não achei nada do jogo no PC.</p>}
             <div className="des-lista">
               {GRUPOS.map((g) => {
-                const doGrupo = itens.filter((x) => x.tipo === g.tipo);
+                const doGrupo = itens.filter((x) => x.tipo === g.tipo && !x.mantido);
                 if (!doGrupo.length) return null;
                 return (
                   <div key={g.tipo} className="des-grupo">
@@ -85,9 +84,17 @@ export function DesinstalarModal({ game, onClose, onDone, onToast }: { game: Gam
                 );
               })}
             </div>
-            {temSave && (
-              <label className="check small"><input type="checkbox" checked={backup} onChange={(e) => setBackup(e.target.checked)} />
-                Guardar o save antes (no launcher e na nuvem, se estiver configurada), para poder voltar a jogar de onde parou</label>
+            {mantidos.length > 0 && (
+              <div className="des-grupo des-mantidos">
+                <div className="des-grupo-titulo">Ficam no PC (saves)</div>
+                {mantidos.map((x) => (
+                  <div key={x.id} className="des-item" title={x.caminho}>
+                    <Lock size={14} />
+                    <span className="des-texto"><span>{x.rotulo} · <span className="muted">{x.mantido}</span></span><span className="des-caminho">{x.caminho}</span></span>
+                    <span className="des-tam">{tamanhoTxt(x.bytes)}</span>
+                  </div>
+                ))}
+              </div>
             )}
             <label className="check small"><input type="checkbox" checked={tirar} onChange={(e) => setTirar(e.target.checked)} />
               Tirar também da biblioteca (senão ele fica como "não instalado", com as horas jogadas)</label>
@@ -99,7 +106,7 @@ export function DesinstalarModal({ game, onClose, onDone, onToast }: { game: Gam
                 <button className="danger" disabled={apagando || !escolhidos.length} onClick={async () => {
                   setApagando(true);
                   try {
-                    const r = await api().desinstalar(game.id, { ids: escolhidos.map((x) => x.id), backupSave: backup, tirarDaBiblioteca: tirar });
+                    const r = await api().desinstalar(game.id, { ids: escolhidos.map((x) => x.id), tirarDaBiblioteca: tirar });
                     setRes(r);
                     if (r.ok) onToast(`${game.name} desinstalado${r.liberados ? `: ${tamanhoTxt(r.liberados)} liberados` : ''}`);
                   } finally { setApagando(false); }
