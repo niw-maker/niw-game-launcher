@@ -75,7 +75,8 @@ export function listSteamApps(steamPath: string): SteamApp[] {
       if (!/^appmanifest_\d+\.acf$/i.test(f)) continue;
       try {
         const app = parseAppManifest(readFileSync(join(dir, f), 'utf8'), lib);
-        if (app && !NOT_GAMES.has(app.appId)) apps.set(app.appId, app);
+        // manifesto que sobrou de um jogo apagado (a pasta não existe mais): não está instalado
+        if (app && !NOT_GAMES.has(app.appId) && existsSync(steamAppInstallPath(app))) apps.set(app.appId, app);
       } catch { /* manifesto corrompido: ignora */ }
     }
   }
