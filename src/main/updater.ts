@@ -82,20 +82,53 @@ export async function downloadAndInstall(info: UpdateInfo, onProgress: (pct: num
   setTimeout(() => app.exit(0), 500);
 }
 
+/**
+ * Onde os atalhos devem apontar: o .exe portátil (o arquivo que o usuário guarda) ou o instalado.
+ * Nunca o .exe descompactado na pasta temporária: ela muda a cada abertura e o atalho fica sem ícone.
+ */
+function alvoDosAtalhos(): string | null {
+  const t = portableExe() ?? process.execPath;
+  return t.toLowerCase().startsWith(tmpdir().toLowerCase()) ? null : t;
+}
+
+const atalhosDoLauncher = () => [
+  join(app.getPath('desktop'), 'Niw Game Launcher.lnk'),
+  join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Niw Game Launcher.lnk'),
+];
+
 /** Cria atalhos do launcher (usado pelo .exe portátil). */
 export function createShortcuts(where: { desktop: boolean; startMenu: boolean }): string[] {
-  const target = portableExe() ?? process.execPath;
+  const target = alvoDosAtalhos();
+  if (!target) return [];
   const made: string[] = [];
   const opts = { target, cwd: dirname(target), description: 'Niw Game Launcher', icon: target, iconIndex: 0, appUserModelId: 'com.niw.gamelauncher' };
-  if (where.desktop) {
-    const p = join(app.getPath('desktop'), 'Niw Game Launcher.lnk');
-    if (shell.writeShortcutLink(p, existsSync(p) ? 'replace' : 'create', opts)) made.push(p);
-  }
+  const [desk, menu] = atalhosDoLauncher();
+  if (where.desktop && shell.writeShortcutLink(desk, existsSync(desk) ? 'replace' : 'create', opts)) made.push(desk);
   if (where.startMenu) {
-    const dir = join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs');
-    mkdirSync(dir, { recursive: true });
-    const p = join(dir, 'Niw Game Launcher.lnk');
-    if (shell.writeShortcutLink(p, existsSync(p) ? 'replace' : 'create', opts)) made.push(p);
+    mkdirSync(dirname(menu), { recursive: true });
+    if (shell.writeShortcutLink(menu, existsSync(menu) ? 'replace' : 'create', opts)) made.push(menu);
   }
   return made;
+}
+
+/**
+ * Ao abrir: corrige os atalhos do launcher que apontam para um .exe que não existe mais ou para a pasta temporária
+ * (o Windows "conserta" atalho quebrado apontando para outro .exe de mesmo nome na Temp; a barra de tarefas pega o
+ * ícone do atalho do Menu Iniciar e fica em branco).
+ */
+export function corrigeAtalhos(): string[] {
+  const target = alvoDosAtalhos();
+  if (!target) return [];
+  const corrigidos: string[] = [];
+  for (const p of atalhosDoLauncher()) {
+    if (!existsSync(p)) continue;
+    let atual = '';
+    try { atual = shell.readShortcutLink(p).target; } catch { continue; }
+    const quebrado = !atual || !existsSync(atual) || atual.toLowerCase().startsWith(tmpdir().toLowerCase());
+    if (quebrado && atual.toLowerCase() !== target.toLowerCase()) {
+      const ok = shell.writeShortcutLink(p, 'replace', { target, cwd: dirname(target), description: 'Niw Game Launcher', icon: target, iconIndex: 0, appUserModelId: 'com.niw.gamelauncher' });
+      if (ok) corrigidos.push(p);
+    }
+  }
+  return corrigidos;
 }

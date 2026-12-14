@@ -22,7 +22,7 @@ import { NiwInput } from './controller/niwInput';
 import { setExeWrapper } from './launch';
 import { appKey, TagService } from './tags';
 import { AccountGames } from './steam/accountGames';
-import { checkForUpdate, createShortcuts, downloadAndInstall, portableExe } from './updater';
+import { checkForUpdate, corrigeAtalhos, createShortcuts, downloadAndInstall, portableExe } from './updater';
 import type { DesinstalarOpcoes, DesinstalarResultado, RestoItem, SaveAlerta, UpdateInfo } from '@shared/types';
 import type { GameRow } from './db';
 import { readLibraryFolders } from './steam/steamLibrary';
@@ -530,6 +530,7 @@ app.whenReady().then(async () => {
   tracker.rebuildIndex();
   if (SNAPSHOT_DIR) void runSnapshots(SNAPSHOT_DIR);
   if (!process.env.NIWGL_DATA) {
+    try { const c = corrigeAtalhos(); if (c.length) console.log('[atalhos] corrigidos:', c.join(', ')); } catch (e) { console.error('[atalhos]', e); }
     void askShortcuts().then(() => askDefender());
     // procura versão nova ao abrir e a cada 6 horas
     const check = async () => {
