@@ -71,7 +71,17 @@ export interface SaveVersion {
   remotes: string[];
 }
 
+/** Pasta que o jogo alterou durante a sessão e que pode ser a do save. */
+export interface SaveSugestao { pasta: string; arquivos: string[]; total: number; nota: number; alterado: number }
+/**
+ * Aviso de save: 'nao-encontrado' = o launcher não acha save nenhum (nada vai para a nuvem);
+ * 'nao-mudou' = jogou um tempo e o save conhecido não mudou (o repack pode salvar em outro lugar).
+ */
+export interface SaveAlerta { tipo: 'nao-encontrado' | 'nao-mudou'; quando: number; minutos: number; sugestoes: SaveSugestao[] }
+
 export interface SaveInfo {
+  /** aviso para mostrar com destaque na tela do jogo (null = tudo certo) */
+  alerta: SaveAlerta | null;
   locations: string[];
   registry: string[];
   fileCount: number;
@@ -291,7 +301,7 @@ export interface DesinstalarOpcoes { ids: string[]; tirarDaBiblioteca: boolean }
 export interface DesinstalarResultado { ok: boolean; apagados: number; liberados: number; falhas: string[]; savesGuardados?: string; message?: string }
 
 export interface LauncherEvent {
-  type: 'library-changed' | 'game-started' | 'game-stopped' | 'toast' | 'steam-changed' | 'saves-changed' | 'downloads-changed' | 'store-changed' | 'update-available' | 'update-progress' | 'ludusavi' | 'deps' | 'niwinput-teste';
+  type: 'library-changed' | 'game-started' | 'game-stopped' | 'toast' | 'steam-changed' | 'saves-changed' | 'downloads-changed' | 'store-changed' | 'update-available' | 'update-progress' | 'ludusavi' | 'deps' | 'niwinput-teste' | 'abrir-jogo';
   gameId?: number;
   message?: string;
   progress?: number;
@@ -352,6 +362,13 @@ export interface Api {
   restoreSave(id: number, name: string): Promise<{ ok: boolean; message?: string }>;
   addSavePath(id: number): Promise<SaveInfo | null>;
   removeSavePath(id: number, path: string): Promise<SaveInfo>;
+  /** Procura a pasta do save pelo que o jogo alterou na última sessão. */
+  procurarSave(id: number): Promise<SaveInfo>;
+  confirmarPastaSave(id: number, pasta: string): Promise<SaveInfo>;
+  /** semSave = "este jogo não tem save" (desliga o aviso de vez) */
+  ignorarAlertaSave(id: number, semSave?: boolean): Promise<SaveInfo>;
+  /** ids dos jogos com aviso de save */
+  alertasSave(): Promise<number[]>;
   cloudStatus(): Promise<CloudStatus>;
   /** null = desligar; '' = escolher a pasta numa janela. */
   setCloudFolder(path: string | null): Promise<CloudStatus>;

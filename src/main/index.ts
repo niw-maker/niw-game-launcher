@@ -23,7 +23,7 @@ import { setExeWrapper } from './launch';
 import { appKey, TagService } from './tags';
 import { AccountGames } from './steam/accountGames';
 import { checkForUpdate, createShortcuts, downloadAndInstall, portableExe } from './updater';
-import type { DesinstalarOpcoes, DesinstalarResultado, RestoItem, UpdateInfo } from '@shared/types';
+import type { DesinstalarOpcoes, DesinstalarResultado, RestoItem, SaveAlerta, UpdateInfo } from '@shared/types';
 import type { GameRow } from './db';
 import { readLibraryFolders } from './steam/steamLibrary';
 import { ambientePadrao, apagarRestos, chaveExiste, lerEntradasDesinstalacao, procurarRestos, type Contexto, type JogoParaDesinstalar } from './uninstall';
@@ -477,6 +477,20 @@ app.whenReady().then(async () => {
   savesApi.saves.on('toast', (m: string) => send({ type: 'toast', message: m }));
   savesApi.saves.on('changed', (id: number) => send({ type: 'saves-changed', gameId: id }));
   savesApi.saves.on('ludusavi', () => send({ type: 'ludusavi' }));
+  // save não encontrado (ou parado) depois de jogar: aviso claro, porque nada foi para a nuvem
+  savesApi.saves.on('alerta', (id: number, a: SaveAlerta) => {
+    const r = db.rawGame(id);
+    if (!r) return;
+    const msg = a.tipo === 'nao-encontrado'
+      ? `${r.name}: save NÃO encontrado, nada foi guardado na nuvem. Abra o jogo no launcher e informe a pasta do save.`
+      : `${r.name}: você jogou ${a.minutos} min e o save conhecido não mudou. O repack pode salvar em outro lugar: confira no launcher.`;
+    send({ type: 'toast', message: '⚠ ' + msg });
+    if (r.source !== 'steam' && Notification.isSupported()) {
+      const n = new Notification({ title: 'Save não está sendo guardado', body: msg });
+      n.on('click', () => { showWindow(); send({ type: 'abrir-jogo', gameId: id }); });
+      n.show();
+    }
+  });
   savesApi.saves.on('deps', () => send({ type: 'deps' }));
   createWindow();
   createTray();

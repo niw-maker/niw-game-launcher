@@ -36,7 +36,8 @@ export function setupSaves(db: Db, dataDir: string, storeRoots: () => string[], 
   const saves = new SaveService(db, manifest, join(dataDir, 'saves'), [folder, drive], storeRoots);
 
   // primeira vez: se o servidor estiver na rede, já usa a pasta dele
-  if (!db.getSetting('nuvemPastaPerguntada', false)) {
+  // (nunca no modo de teste, NIWGL_DATA: um launcher de teste mandava cópias de saves para o servidor de verdade)
+  if (!db.getSetting('nuvemPastaPerguntada', false) && !process.env.NIWGL_DATA) {
     db.setSetting('nuvemPastaPerguntada', true);
     if (!folderPath() && existsSync(DEFAULT_SERVER_PARENT)) db.setSetting('nuvemPasta', join(DEFAULT_SERVER_PARENT, 'niw-launcher-saves'));
   }
@@ -90,6 +91,16 @@ export function setupSaves(db: Db, dataDir: string, storeRoots: () => string[], 
     db.patchRaw(id, { save_paths: JSON.stringify(list) });
     return saves.info(row(id), false);
   });
+  ipcMain.handle('saves:procurar', async (_e, id: number) => { await saves.procurarSave(row(id)); return saves.info(row(id), false); });
+  ipcMain.handle('saves:confirmarPasta', async (_e, id: number, pasta: string) => {
+    saves.confirmarPasta(row(id), pasta);
+    const r = row(id);
+    const res = await saves.backup(r);
+    if (res.status === 'feito') await saves.upload(r).catch(() => undefined);
+    return saves.info(row(id), true);
+  });
+  ipcMain.handle('saves:ignorarAlerta', (_e, id: number, semSave?: boolean) => { saves.ignorarAlerta(row(id), !!semSave); return saves.info(row(id), false); });
+  ipcMain.handle('saves:alertas', () => saves.alertas());
   ipcMain.handle('saves:removePath', (_e, id: number, p: string) => {
     db.patchRaw(id, { save_paths: JSON.stringify(saves.manualPaths(row(id)).filter((x) => x !== p)) });
     return saves.info(row(id), false);

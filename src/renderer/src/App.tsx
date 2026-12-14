@@ -48,6 +48,7 @@ export function App() {
     let timer: number | undefined;
     const off = api().onEvent((e) => {
       if ((e.type === 'toast' || e.type === 'update-available') && e.message) toast(e.message);
+      if (e.type === 'abrir-jogo' && e.gameId != null) setSelected(e.gameId);
       if (e.type === 'update-available') void api().checkUpdate().then((r) => setNova(r.info?.available ? r.info : null));
       if (e.type === 'update-progress') { if (e.progress != null) setAtualizando(e.progress); return; }
       // junta várias mudanças seguidas numa recarga só

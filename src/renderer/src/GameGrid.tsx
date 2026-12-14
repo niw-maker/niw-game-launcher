@@ -1,15 +1,17 @@
 // Grade de capas de jogos da biblioteca (usada em Instalados, Jogos Steam e Jogos Repacks).
 import { useMemo, useState } from 'react';
-import { CheckCircle2, Play, Plus, Search, Star } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Play, Plus, Search, Star } from 'lucide-react';
 import type { Game } from '@shared/types';
 import { api, formatHours, formatLastPlayed, imgUrl } from './format';
 import { matches, TagFilterBar, useTags, type TagFilter } from './tagsUi';
 import { abrirJogo, useAbrindo } from './abrindo';
+import { useAlertasSave } from './SaveAviso';
 
 type Sort = 'ultimo' | 'nome' | 'horas' | 'adicionado';
 
 export function GameCard({ g, onOpen, onToast }: { g: Game; onOpen: (id: number) => void; onToast: (t: string) => void }) {
   const abrindo = useAbrindo().has(g.id) && !g.running;
+  const semSave = useAlertasSave().has(g.id) && !g.missing;
   return (
     <div className={`card ${g.running ? 'is-running' : ''} ${g.missing ? 'is-missing' : ''}`} onClick={() => onOpen(g.id)} title={g.name}>
       <div className="cover">
@@ -17,6 +19,7 @@ export function GameCard({ g, onOpen, onToast }: { g: Game; onOpen: (id: number)
         <div className="badges">
           {g.favorite && <span className="b fav"><Star size={12} fill="currentColor" /></span>}
           {g.completed && <span className="b done"><CheckCircle2 size={12} /></span>}
+          {semSave && <span className="b alerta" title="Save não está sendo guardado: abra o jogo para ver"><AlertTriangle size={12} /></span>}
         </div>
         {!g.missing && (
           <button className="play-mini" title="Jogar" onClick={async (e) => {

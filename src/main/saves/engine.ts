@@ -2,13 +2,18 @@
 import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { SaveInfo, SaveVersion } from '@shared/types';
+import type { SaveAlerta, SaveInfo, SaveVersion } from '@shared/types';
 import type { Db, GameRow } from '../db';
 import type { Remote } from '../cloud/remotes';
 import { normalizeName } from '../library/names';
 import { createSaveZip, exportRegistry, fingerprint, restoreSaveZip } from './archive';
 import { locateSaves, type SaveFile, type SaveLocation } from './locate';
 import type { ManifestStore } from './manifest';
+import { detectarSave } from './detect';
+import { ambientePadrao, nomesDoJogo } from '../uninstall';
+
+/** Jogou pelo menos isso e o save conhecido não mudou: avisa que o repack pode salvar em outro lugar. */
+const MIN_SESSAO_SUSPEITA = 5 * 60_000;
 
 /** Versões guardadas no PC (as mais novas). */
 export const KEEP_LOCAL = 15;
@@ -20,6 +25,12 @@ interface GameSaveState {
   uploaded: Record<string, string[]>;
   /** Versões da nuvem que o usuário já recusou (escolheu manter a do PC). */
   dismissed?: string[];
+  /** aviso de save (não encontrado / não mudou na última sessão) */
+  alerta?: SaveAlerta | null;
+  /** o usuário disse que o save conhecido está certo: não avisa mais "não mudou" */
+  confiaNoSave?: boolean;
+  /** o usuário disse que este jogo/programa não tem save: não avisa mais nada */
+  semSave?: boolean;
 }
 
 export type ConflictChoice = 'nuvem' | 'local' | 'cancelar';
@@ -182,15 +193,74 @@ export class SaveService extends EventEmitter {
     }
   }
 
-  /** Depois de cada sessão (pelo launcher ou por fora): backup + envio. */
+  /** Depois de cada sessão (pelo launcher ou por fora): backup + envio; sem save (ou save parado), avisa e procura. */
   async afterSession(r: GameRow) {
     const res = await this.backup(r);
+    const sessao = this.db.sessions(Number(r.id))[0];
+    const dur = sessao ? sessao.end - sessao.start : 0;
+    const st = this.loadState(r);
+    // jogos da Steam têm a nuvem da própria Steam; "não tem save" desliga o aviso
+    const avisa = r.source !== 'steam' && !st.semSave;
+    if (avisa && (res.status === 'sem-save' || (res.status === 'sem-mudanca' && dur >= MIN_SESSAO_SUSPEITA && !st.confiaNoSave))) {
+      const tipo = res.status === 'sem-save' ? 'nao-encontrado' : 'nao-mudou';
+      const conhecidas = this.locate(r).patterns.map((p) => p.toLowerCase());
+      const sugestoes = sessao ? (await this.sugerir(r, sessao.start, sessao.end)).filter((x) => !conhecidas.includes(x.pasta.toLowerCase())) : [];
+      // "não mudou" sem nenhuma outra pasta alterada: provavelmente só não salvou nesta sessão
+      if (tipo === 'nao-mudou' && !sugestoes.length) return;
+      const alerta: SaveAlerta = { tipo, quando: Date.now(), minutos: Math.round(dur / 60_000), sugestoes };
+      this.saveState(r, { ...this.loadState(r), alerta });
+      this.emit('alerta', Number(r.id), alerta);
+      this.emit('changed', Number(r.id));
+      return;
+    }
+    if (st.alerta && res.status === 'feito') this.saveState(r, { ...this.loadState(r), alerta: null });
     if (res.status === 'feito') {
       const errs = await this.upload(r);
       const cloud = this.remotes.filter((x) => x.configured()).map((x) => x.label);
       this.emit('toast', errs.length ? `Save de ${r.name} guardado no PC; envio pendente (${errs[0]})`
         : cloud.length ? `Save de ${r.name} guardado (${cloud.join(' + ')})` : `Save de ${r.name} guardado no PC (configure a nuvem em Configurações)`);
     }
+  }
+
+  /** Pastas que o jogo alterou entre `desde` e `ate` (candidatas a pasta do save). */
+  async sugerir(r: GameRow, desde: number, ate: number) {
+    const a = ambientePadrao();
+    const pastaJogo = (r.install_dir as string) ?? null;
+    return detectarSave({
+      raizes: [a.appData, a.localAppData, a.localLow, a.documents, a.savedGames, join(a.publicDir, 'Documents'), join(a.programData, 'Steam')],
+      pastaJogo, desde, ate,
+      nomes: nomesDoJogo({ nome: String(r.name), fonte: String(r.source), pasta: pastaJogo, exe: (r.exe_path as string) ?? null, steamAppId: null, saves: [], savesRegistro: [] }).nomes,
+    });
+  }
+
+  /** Procura de novo pela última sessão (botão "Procurar o save"). */
+  async procurarSave(r: GameRow): Promise<SaveAlerta | null> {
+    const sessao = this.db.sessions(Number(r.id))[0];
+    const loc = this.locate(r);
+    const tipo = loc.files.length || loc.registry.length ? 'nao-mudou' : 'nao-encontrado';
+    const conhecidas = loc.patterns.map((p) => p.toLowerCase());
+    const sugestoes = sessao ? (await this.sugerir(r, sessao.start, sessao.end)).filter((x) => !conhecidas.includes(x.pasta.toLowerCase())) : [];
+    const alerta: SaveAlerta = { tipo, quando: Date.now(), minutos: sessao ? Math.round((sessao.end - sessao.start) / 60_000) : 0, sugestoes };
+    this.saveState(r, { ...this.loadState(r), alerta });
+    return alerta;
+  }
+
+  /** O usuário confirmou a pasta do save: passa a valer e já faz o backup. */
+  confirmarPasta(r: GameRow, pasta: string) {
+    const lista = [...new Set([...this.manualPaths(r), pasta])];
+    this.db.patchRaw(Number(r.id), { save_paths: JSON.stringify(lista) });
+    this.saveState(r, { ...this.loadState(r), alerta: null });
+  }
+
+  /** Jogos com aviso de save guardado (para a marca nas capas). */
+  alertas(): number[] {
+    return this.db.rawGames().filter((r) => { if (r.missing || r.source === 'steam') return false; const st = this.loadState(r); return !!st.alerta && !st.semSave; }).map((r) => Number(r.id));
+  }
+
+  /** "Está certo assim": o save conhecido é o certo, não avisa mais que ele não mudou. */
+  ignorarAlerta(r: GameRow, semSave = false) {
+    const st = this.loadState(r);
+    this.saveState(r, { ...st, alerta: null, confiaNoSave: true, semSave: semSave || st.semSave });
   }
 
   /** Antes de abrir: traz da nuvem se lá tiver uma versão mais nova. */
@@ -278,7 +348,13 @@ export class SaveService extends EventEmitter {
         } catch (e: any) { remoteErrors.push(`${remote.label}: ${e?.message ?? e}`); }
       }
     }
+    // sem save nenhum: o aviso vale sempre (mesmo sem sessão registrada)
+    const semSave = !loc.files.length && !loc.registry.length;
+    let alerta = st.semSave || r.source === 'steam' ? null : st.alerta ?? null;
+    if (alerta?.tipo === 'nao-encontrado' && !semSave) alerta = null;
+    if (!alerta && semSave && !st.semSave && r.source !== 'steam') alerta = { tipo: 'nao-encontrado', quando: 0, minutos: 0, sugestoes: [] };
     return {
+      alerta,
       locations: loc.patterns,
       registry: loc.registry,
       fileCount: loc.files.length,

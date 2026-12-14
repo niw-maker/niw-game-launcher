@@ -5,6 +5,7 @@ import { SavesPanel } from './SavesPanel';
 import { TagEditor, useTags } from './tagsUi';
 import { NiwInputJogo } from './NiwInputUi';
 import { DesinstalarModal } from './DesinstalarModal';
+import { SaveAviso } from './SaveAviso';
 import { abrirJogo, useAbrindo } from './abrindo';
 
 interface Props {
@@ -70,6 +71,8 @@ export function GameDetail({ game, onBack, onChanged, onToast }: Props) {
         <button className={`toggle ${game.favorite ? 'on fav' : ''}`} onClick={() => update({ favorite: !game.favorite })}>★ {game.favorite ? 'Favorito' : 'Favoritar'}</button>
         <button className={`toggle ${game.completed ? 'on done' : ''}`} onClick={() => update({ completed: !game.completed })}>✔ {game.completed ? 'Zerado' : 'Marcar zerado'}</button>
       </div>
+
+      <SaveAviso game={game} onToast={onToast} />
 
       <div className="detail-body">
         <div className="col-main">
