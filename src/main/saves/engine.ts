@@ -199,8 +199,9 @@ export class SaveService extends EventEmitter {
     const sessao = this.db.sessions(Number(r.id))[0];
     const dur = sessao ? sessao.end - sessao.start : 0;
     const st = this.loadState(r);
-    // jogos da Steam têm a nuvem da própria Steam; "não tem save" desliga o aviso
-    const avisa = r.source !== 'steam' && !st.semSave;
+    // vale também para jogos da Steam (o Lucas quer todo save no Drive e no servidor, sem depender da Steam Cloud);
+    // "não tem save" desliga o aviso
+    const avisa = !st.semSave;
     if (avisa && (res.status === 'sem-save' || (res.status === 'sem-mudanca' && dur >= MIN_SESSAO_SUSPEITA && !st.confiaNoSave))) {
       const tipo = res.status === 'sem-save' ? 'nao-encontrado' : 'nao-mudou';
       const conhecidas = this.locate(r).patterns.map((p) => p.toLowerCase());
@@ -227,7 +228,9 @@ export class SaveService extends EventEmitter {
     const a = ambientePadrao();
     const pastaJogo = (r.install_dir as string) ?? null;
     return detectarSave({
-      raizes: [a.appData, a.localAppData, a.localLow, a.documents, a.savedGames, join(a.publicDir, 'Documents'), join(a.programData, 'Steam')],
+      // + Steam\userdata (onde ficam os saves da Steam Cloud dos jogos da Steam)
+      raizes: [a.appData, a.localAppData, a.localLow, a.documents, a.savedGames, join(a.publicDir, 'Documents'), join(a.programData, 'Steam'),
+        ...this.storeRoots().map((s) => join(s, 'userdata'))],
       pastaJogo, desde, ate,
       nomes: nomesDoJogo({ nome: String(r.name), fonte: String(r.source), pasta: pastaJogo, exe: (r.exe_path as string) ?? null, steamAppId: null, saves: [], savesRegistro: [] }).nomes,
     });
@@ -254,7 +257,7 @@ export class SaveService extends EventEmitter {
 
   /** Jogos com aviso de save guardado (para a marca nas capas). */
   alertas(): number[] {
-    return this.db.rawGames().filter((r) => { if (r.missing || r.source === 'steam') return false; const st = this.loadState(r); return !!st.alerta && !st.semSave; }).map((r) => Number(r.id));
+    return this.db.rawGames().filter((r) => { if (r.missing) return false; const st = this.loadState(r); return !!st.alerta && !st.semSave; }).map((r) => Number(r.id));
   }
 
   /** "Está certo assim": o save conhecido é o certo, não avisa mais que ele não mudou. */
@@ -350,9 +353,9 @@ export class SaveService extends EventEmitter {
     }
     // sem save nenhum: o aviso vale sempre (mesmo sem sessão registrada)
     const semSave = !loc.files.length && !loc.registry.length;
-    let alerta = st.semSave || r.source === 'steam' ? null : st.alerta ?? null;
+    let alerta = st.semSave ? null : st.alerta ?? null;
     if (alerta?.tipo === 'nao-encontrado' && !semSave) alerta = null;
-    if (!alerta && semSave && !st.semSave && r.source !== 'steam') alerta = { tipo: 'nao-encontrado', quando: 0, minutos: 0, sugestoes: [] };
+    if (!alerta && semSave && !st.semSave) alerta = { tipo: 'nao-encontrado', quando: 0, minutos: 0, sugestoes: [] };
     return {
       alerta,
       locations: loc.patterns,

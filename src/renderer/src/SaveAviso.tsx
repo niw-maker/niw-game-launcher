@@ -16,7 +16,7 @@ export function SaveAviso({ game, onToast }: { game: Game; onToast: (t: string) 
   }, [load, game.id]);
 
   const a = info?.alerta;
-  if (!a || game.missing || game.source === 'steam') return null;
+  if (!a || game.missing) return null;
   const naoAchou = a.tipo === 'nao-encontrado';
   const jogou = game.playtimeSeconds > 0;
 
@@ -27,8 +27,10 @@ export function SaveAviso({ game, onToast }: { game: Game; onToast: (t: string) 
       </div>
       <p>
         {naoAchou
-          ? 'Repacks nem sempre salvam no lugar oficial. Verifique qual é a pasta do save do jogo e informe aqui.'
-          : `Você jogou ${a.minutos} min e o save que o launcher conhece não mudou. Este repack pode salvar em outro lugar: confira a pasta abaixo.`}
+          ? game.source === 'steam'
+            ? 'O launcher não achou o save deste jogo da Steam: ele fica só na Steam (sem cópia no Drive e no servidor). Verifique qual é a pasta do save do jogo e informe aqui.'
+            : 'Repacks nem sempre salvam no lugar oficial. Verifique qual é a pasta do save do jogo e informe aqui.'
+          : `Você jogou ${a.minutos} min e o save que o launcher conhece não mudou. O jogo pode salvar em outro lugar: confira a pasta abaixo.`}
       </p>
       {a.sugestoes.length > 0 && (
         <div className="save-sugestoes">

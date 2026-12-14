@@ -483,9 +483,9 @@ app.whenReady().then(async () => {
     if (!r) return;
     const msg = a.tipo === 'nao-encontrado'
       ? `${r.name}: save NÃO encontrado, nada foi guardado na nuvem. Abra o jogo no launcher e informe a pasta do save.`
-      : `${r.name}: você jogou ${a.minutos} min e o save conhecido não mudou. O repack pode salvar em outro lugar: confira no launcher.`;
+      : `${r.name}: você jogou ${a.minutos} min e o save conhecido não mudou. O jogo pode salvar em outro lugar: confira no launcher.`;
     send({ type: 'toast', message: '⚠ ' + msg });
-    if (r.source !== 'steam' && Notification.isSupported()) {
+    if (Notification.isSupported()) {
       const n = new Notification({ title: 'Save não está sendo guardado', body: msg });
       n.on('click', () => { showWindow(); send({ type: 'abrir-jogo', gameId: id }); });
       n.show();
