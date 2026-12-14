@@ -102,6 +102,15 @@ function withRunning(g: Game | null): Game | null {
   return g;
 }
 
+/**
+ * Ícone em arquivo de verdade (fora do app.asar): o Windows lê dele o ícone do botão na barra de tarefas.
+ * Dentro do pacote compactado ele não consegue, e o botão ficava em branco.
+ */
+function iconeIco(): string {
+  const fora = join(process.resourcesPath, 'icon.ico');
+  return app.isPackaged && existsSync(fora) ? fora : join(app.getAppPath(), 'build', 'icon.ico');
+}
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1400,
@@ -110,11 +119,16 @@ function createWindow() {
     minHeight: 600,
     backgroundColor: '#0f1218',
     title: 'Niw Game Launcher',
-    icon: join(app.getAppPath(), 'build', 'icon.png'),
+    icon: iconeIco(),
     autoHideMenuBar: true,
     show: false,
     webPreferences: { preload: join(__dirname, '../preload/index.cjs'), sandbox: false, contextIsolation: true, offscreen: !!SNAPSHOT_DIR },
   });
+  // ícone e "abrir de novo" do botão da barra de tarefas, sem depender de atalho nem do cache de ícones do Windows
+  if (process.platform === 'win32') {
+    const exe = portableExe() ?? process.execPath;
+    win.setAppDetails({ appId: 'com.niw.gamelauncher', appIconPath: iconeIco(), appIconIndex: 0, relaunchCommand: `"${exe}"`, relaunchDisplayName: 'Niw Game Launcher' });
+  }
   win.once('ready-to-show', () => { if (!START_HIDDEN && !SNAPSHOT_DIR) win?.show(); });
   win.on('close', (ev) => {
     if (!quitting && getSettings().closeToTray) { ev.preventDefault(); win?.hide(); }
@@ -133,7 +147,7 @@ function showWindow() {
 }
 
 function createTray() {
-  const iconPath = join(app.getAppPath(), 'build', 'icon.png');
+  const iconPath = iconeIco();
   const img = existsSync(iconPath) ? nativeImage.createFromPath(iconPath).resize({ width: 16, height: 16 }) : nativeImage.createEmpty();
   tray = new Tray(img);
   tray.setToolTip('Niw Game Launcher');
@@ -547,8 +561,10 @@ app.whenReady().then(async () => {
   if (!process.env.NIWGL_DATA) {
     try { const c = corrigeAtalhos(); if (c.length) console.log('[atalhos] corrigidos:', c.join(', ')); } catch (e) { console.error('[atalhos]', e); }
     void askShortcuts().then(() => askDefender());
-    // procura versão nova ao abrir e a cada 6 horas
+    // procura versão nova ao abrir, a cada 30 min e quando a janela é aberta (se a última foi há mais de 10 min)
+    let ultimaChecagem = 0;
     const check = async () => {
+      ultimaChecagem = Date.now();
       try {
         lastUpdate = await checkForUpdate();
         if (lastUpdate.available) {
@@ -565,7 +581,8 @@ app.whenReady().then(async () => {
       } catch { /* sem internet */ }
     };
     setTimeout(check, 20_000);
-    setInterval(check, 3 * 3600_000);
+    setInterval(check, 30 * 60_000);
+    app.on('browser-window-focus', () => { if (Date.now() - ultimaChecagem > 10 * 60_000) void check(); });
   }
 });
 
