@@ -6,6 +6,7 @@ import { TagEditor, useTags } from './tagsUi';
 import { NiwInputJogo } from './NiwInputUi';
 import { DesinstalarModal } from './DesinstalarModal';
 import { SaveAviso } from './SaveAviso';
+import { TempoZerarPainel } from './TempoZerarPainel';
 import { abrirJogo, useAbrindo } from './abrindo';
 
 interface Props {
@@ -101,6 +102,7 @@ export function GameDetail({ game, onBack, onChanged, onToast }: Props) {
         </div>
 
         <div className="col-side">
+          <TempoZerarPainel game={game} />
           <h3>Tags</h3>
           <GameTags game={game} onChanged={onChanged} />
           <h3>Controle</h3>

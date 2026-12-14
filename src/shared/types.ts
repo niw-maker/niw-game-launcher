@@ -71,6 +71,9 @@ export interface SaveVersion {
   remotes: string[];
 }
 
+/** Tempo para zerar (IGDB), em segundos: jogando corrido / normal / 100%. */
+export interface TempoZerar { igdbId: number; nome: string; url: string | null; correndo: number | null; normal: number | null; completo: number | null; jogadores: number }
+
 /** Pasta que o jogo alterou durante a sessão e que pode ser a do save. */
 export interface SaveSugestao { pasta: string; arquivos: string[]; total: number; nota: number; alterado: number }
 /**
@@ -332,6 +335,10 @@ export interface Api {
   setAppFlag(appId: number, flag: 'favorite' | 'completed', on: boolean, name?: string): Promise<void>;
   steamInstall(appId: number): Promise<void>;
   removeGame(id: number): Promise<void>;
+  /** Tempo para zerar do jogo (IGDB); disponivel=false quando a build não tem as chaves. */
+  tempoParaZerar(id: number): Promise<{ disponivel: boolean; dados: TempoZerar | null; erro?: string }>;
+  /** Abre no navegador (só HowLongToBeat e IGDB). */
+  abrirLink(url: string): Promise<void>;
   /** Procura tudo o que o jogo deixou no PC (não apaga nada). */
   desinstalarProcurar(id: number): Promise<{ itens: RestoItem[]; message?: string }>;
   desinstalar(id: number, opcoes: DesinstalarOpcoes): Promise<DesinstalarResultado>;

@@ -25,6 +25,7 @@ import { AccountGames } from './steam/accountGames';
 import { checkForUpdate, corrigeAtalhos, createShortcuts, downloadAndInstall, portableExe } from './updater';
 import type { DesinstalarOpcoes, DesinstalarResultado, RestoItem, SaveAlerta, UpdateInfo } from '@shared/types';
 import type { GameRow } from './db';
+import { credenciaisEmbutidas, Igdb } from './metadata/igdb';
 import { readLibraryFolders } from './steam/steamLibrary';
 import { ambientePadrao, apagarRestos, chaveExiste, lerEntradasDesinstalacao, procurarRestos, type Contexto, type JogoParaDesinstalar } from './uninstall';
 
@@ -168,6 +169,17 @@ function registerIpc() {
     return withRunning(db.getGame(id));
   });
   ipcMain.handle('games:remove', (_e, id: number) => { db.deleteGame(id); tracker.rebuildIndex(); });
+  ipcMain.handle('ttb:get', async (_e, id: number) => {
+    const r = db.rawGame(id);
+    if (!igdb) return { disponivel: false, dados: null };
+    if (!r) return { disponivel: true, dados: null };
+    const appid = r.steam_appid ?? r.metadata_appid;
+    try { return { disponivel: true, dados: await igdb.tempoParaZerar(String(r.name), appid != null ? Number(appid) : null) }; }
+    catch (e: any) { return { disponivel: true, dados: null, erro: String(e?.message ?? e) }; }
+  });
+  ipcMain.handle('link:abrir', (_e, url: string) => {
+    if (/^https:\/\/(www\.)?(howlongtobeat\.com|igdb\.com)\//i.test(url)) void shell.openExternal(url);
+  });
   ipcMain.handle('desinstalar:procurar', async (_e, id: number) => {
     const r = db.rawGame(id);
     if (!r) return { itens: [], message: 'Jogo não encontrado' };
@@ -410,6 +422,9 @@ function registerIpc() {
 }
 
 const ultimaProcura = new Map<number, RestoItem[]>();
+// tempo para zerar (IGDB): só existe se a build tiver as chaves
+const credIgdb = credenciaisEmbutidas();
+const igdb = credIgdb ? new Igdb(credIgdb, { get: (k, p) => db.getSetting(k, p), set: (k, v) => db.setSetting(k, v) }) : null;
 
 function jogoParaDesinstalar(r: GameRow): JogoParaDesinstalar {
   const loc = savesApi?.saves.locate(r);
