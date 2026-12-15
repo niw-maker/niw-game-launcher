@@ -33,7 +33,11 @@ import { ambientePadrao, apagarRestos, chaveExiste, lerEntradasDesinstalacao, pr
 // imagens renderizadas da própria página (fora da tela, sem capturar a tela do usuário).
 app.setPath('userData', process.env.NIWGL_DATA || join(app.getPath('appData'), 'NiwGameLauncher'));
 const SNAPSHOT_DIR = process.env.NIWGL_SNAPSHOT || null;
-app.setAppUserModelId('com.niw.gamelauncher');
+// Identificador do app na barra de tarefas. Fora do pacote (electron.exe de desenvolvimento/testes) usa outro:
+// o Electron cria um "Electron.lnk" no Menu Iniciar com esse identificador para as notificações, e com o mesmo
+// identificador o Windows passava a mostrar o ícone de átomo do Electron no botão do launcher de verdade.
+const APP_ID = app.isPackaged ? 'com.niw.gamelauncher' : 'com.niw.gamelauncher.dev';
+app.setAppUserModelId(APP_ID);
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -127,7 +131,7 @@ function createWindow() {
   // ícone e "abrir de novo" do botão da barra de tarefas, sem depender de atalho nem do cache de ícones do Windows
   if (process.platform === 'win32') {
     const exe = portableExe() ?? process.execPath;
-    win.setAppDetails({ appId: 'com.niw.gamelauncher', appIconPath: iconeIco(), appIconIndex: 0, relaunchCommand: `"${exe}"`, relaunchDisplayName: 'Niw Game Launcher' });
+    win.setAppDetails({ appId: APP_ID, appIconPath: iconeIco(), appIconIndex: 0, relaunchCommand: `"${exe}"`, relaunchDisplayName: 'Niw Game Launcher' });
   }
   win.once('ready-to-show', () => { if (!START_HIDDEN && !SNAPSHOT_DIR) win?.show(); });
   win.on('close', (ev) => {
