@@ -1,4 +1,5 @@
 // Loja de repacks (fontes do Hydra) e downloads: canais IPC.
+import { abrirNavegador } from './store/navegador';
 import { existsSync } from 'node:fs';
 import { app, dialog, ipcMain, safeStorage, shell, type BrowserWindow } from 'electron';
 import { join } from 'node:path';
@@ -103,8 +104,14 @@ export function setupStore(db: Db, getWin: () => BrowserWindow | null, send: (ty
     const r = await downloader.add(item.title, item.source, item.uris);
     if (r.id) return { ok: true, message: 'Adicionado aos downloads' };
     if (r.external) {
-      await shell.openExternal(r.external.url);
-      return { ok: true, external: true, message: `Abrindo fora do launcher: ${r.external.reason}` };
+      // magnet sem o motor de torrent: só o programa de torrent do Windows abre
+      if (/^magnet:/i.test(r.external.url)) {
+        await shell.openExternal(r.external.url);
+        return { ok: true, external: true, message: `Abrindo fora do launcher: ${r.external.reason}` };
+      }
+      // sites que só baixam pelo navegador (gofile…): abre dentro do launcher e o download vem para a aba Downloads
+      abrirNavegador(r.external.url, item.title, item.source, downloader, getWin(), { toast: (m) => send('toast', m), downloadsMudou: () => send('downloads-changed') });
+      return { ok: true, external: true, message: 'Abri o site numa janela do launcher: clique em Download lá e o download aparece na aba Downloads' };
     }
     return { ok: false, message: 'Nenhum link funcionou' };
   });

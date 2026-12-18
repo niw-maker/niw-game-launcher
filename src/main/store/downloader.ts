@@ -57,6 +57,17 @@ export function fileNameFrom(contentDisposition: string | null, url: string): st
 
 interface Live { controller: AbortController; speed: number; lastBytes: number; lastTime: number }
 
+/** O que o launcher precisa de um download feito pela janela de navegador (Electron DownloadItem). */
+export interface ItemNavegador {
+  getFilename(): string; getURL(): string; getTotalBytes(): number; getReceivedBytes(): number; getSavePath(): string;
+  setSavePath(p: string): void; pause(): void; resume(): void; cancel(): void; canResume(): boolean;
+  on(ev: 'updated', f: (e: unknown, state: 'progressing' | 'interrupted') => void): unknown;
+  on(ev: 'done', f: (e: unknown, state: 'completed' | 'cancelled' | 'interrupted') => void): unknown;
+}
+
+/** Só arquivos de jogo/repack entram (anúncios do site podem tentar baixar outras coisas). */
+export const EXT_ACEITAS = /\.(zip|rar|7z|iso|exe|bin|r\d\d|\d{3}|tar|gz|torrent)$/i;
+
 export function isTorrentUri(u: string) {
   return /^magnet:/i.test(u) || /^https?:\/\/[^?#]+\.torrent(\?|#|$)/i.test(u);
 }
@@ -72,10 +83,48 @@ export class Downloader extends EventEmitter {
     // downloads HTTP que estavam baixando quando o launcher fechou voltam para a fila
     // (os torrents continuam pela sessão salva do aria2)
     db.sql.prepare(`UPDATE downloads SET status = 'na fila' WHERE status IN ('baixando', 'preparando') AND COALESCE(kind, 'http') IN ('http', 'debrid')`).run();
+    // os feitos pela janela de navegador não continuam depois de fechar o launcher
+    db.sql.prepare(`UPDATE downloads SET status = 'erro', error = 'O download parou quando o launcher fechou: baixe de novo pela loja' WHERE status IN ('baixando', 'pausado') AND kind = 'navegador'`).run();
     if (this.aria2) this.poller = setInterval(() => void this.pollTorrents(), 1000);
   }
 
   torrentsAvailable() { return !!this.aria2?.available(); }
+
+  /** Downloads feitos pela janela de navegador do launcher (sites que só baixam pelo navegador, como o gofile). */
+  private nav = new Map<number, { item: ItemNavegador; speed: number; lastBytes: number; lastTime: number }>();
+
+  /**
+   * Assume um download que o usuário iniciou no site, dentro da janela do launcher: salva na pasta de repacks,
+   * aparece na aba Downloads e, no fim, descompacta e avisa para instalar como os outros. Devolve o id ou null
+   * se o arquivo não for de jogo (cancelado).
+   */
+  adotar(title: string, source: string, pagina: string, item: ItemNavegador): number | null {
+    const nome = item.getFilename().replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 180) || 'download';
+    if (!EXT_ACEITAS.test(nome)) { item.cancel(); return null; }
+    const dir = this.dir();
+    mkdirSync(dir, { recursive: true });
+    let destino = join(dir, nome);
+    for (let i = 2; existsSync(destino); i++) destino = join(dir, `${nome.slice(0, -extname(nome).length)} (${i})${extname(nome)}`);
+    item.setSavePath(destino);
+    const id = Number(this.db.sql.prepare(`INSERT INTO downloads(title, source, uri, url, file, total, status, done, created, kind) VALUES(?, ?, ?, ?, ?, ?, 'baixando', 0, ?, 'navegador')`)
+      .run(title, source, pagina, item.getURL(), destino, item.getTotalBytes() || null, Date.now()).lastInsertRowid);
+    const st = { item, speed: 0, lastBytes: 0, lastTime: Date.now() };
+    this.nav.set(id, st);
+    this.emit('changed');
+    let ultimoAviso = 0;
+    item.on('updated', (_e, estado) => {
+      const agora = Date.now(), rec = item.getReceivedBytes();
+      if (agora - st.lastTime >= 1000) { st.speed = ((rec - st.lastBytes) * 1000) / (agora - st.lastTime); st.lastBytes = rec; st.lastTime = agora; }
+      if (estado === 'interrupted') { this.set(id, { status: 'erro', error: 'O site interrompeu o download' }); return; }
+      if (agora - ultimoAviso > 1000) { ultimoAviso = agora; this.set(id, { done: rec, total: item.getTotalBytes() || null }); }
+    });
+    item.on('done', (_e, estado) => {
+      this.nav.delete(id);
+      if (estado === 'completed') { this.set(id, { done: item.getReceivedBytes(), file: item.getSavePath(), finished: Date.now() }); void this.postProcess(id, item.getSavePath()); }
+      else if (this.row(id)) this.set(id, { status: 'erro', error: estado === 'cancelled' ? 'Download cancelado' : 'O site interrompeu o download' });
+    });
+    return id;
+  }
 
   private async addTorrent(title: string, source: string, uri: string): Promise<number> {
     const gid = await this.aria2!.addUri(uri);
@@ -128,7 +177,7 @@ export class Downloader extends EventEmitter {
       id: Number(r.id), title: String(r.title), source: String(r.source ?? ''), status: r.status, error: r.error ?? null,
       file: r.file ?? null, total: r.total == null ? null : Number(r.total), done: Number(r.done ?? 0),
       note: r.note ?? null, kind: r.kind ?? 'http',
-      speed: this.live.get(Number(r.id))?.speed ?? this.torrentSpeed.get(Number(r.id)) ?? 0, createdAt: Number(r.created), extractedDir: r.extracted_dir ?? null,
+      speed: this.live.get(Number(r.id))?.speed ?? this.torrentSpeed.get(Number(r.id)) ?? this.nav.get(Number(r.id))?.speed ?? 0, createdAt: Number(r.created), extractedDir: r.extracted_dir ?? null,
     }));
   }
 
@@ -187,12 +236,19 @@ export class Downloader extends EventEmitter {
     const st = r?.status;
     if (st !== 'baixando' && st !== 'na fila' && st !== 'preparando') return; // já terminou ou parou
     if (r.kind === 'torrent') { void this.aria2?.pause(String(r.gid)).catch(() => undefined); this.torrentSpeed.delete(id); }
+    if (r.kind === 'navegador') { this.nav.get(id)?.item.pause(); this.set(id, { status: 'pausado' }); return; }
     this.live.get(id)?.controller.abort();
     this.set(id, { status: 'pausado' });
   }
 
   resume(id: number) {
     const r = this.row(id);
+    if (r?.kind === 'navegador') {
+      const n = this.nav.get(id);
+      if (n?.item.canResume()) { n.item.resume(); this.set(id, { status: 'baixando', error: null }); }
+      else this.set(id, { status: 'erro', error: 'Não dá para continuar este download: baixe de novo pela loja' });
+      return;
+    }
     if (r?.kind === 'torrent' && this.aria2) {
       void (async () => {
         try {
@@ -211,6 +267,8 @@ export class Downloader extends EventEmitter {
 
   async remove(id: number, deleteFiles: boolean) {
     this.live.get(id)?.controller.abort();
+    const nv = this.nav.get(id);
+    if (nv) { this.nav.delete(id); nv.item.cancel(); }
     const r = this.row(id);
     // torrent: espera o aria2 parar e soltar os arquivos antes de apagar
     if (r?.kind === 'torrent') { await this.aria2?.remove(String(r.gid)); this.torrentSpeed.delete(id); }
