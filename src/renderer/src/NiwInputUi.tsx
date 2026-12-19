@@ -160,7 +160,7 @@ export function OverlayConfigUi() {
       <h2>Overlay nos jogos — contador de FPS</h2>
       <p className="muted small">
         O launcher desenha o FPS dentro do próprio jogo, então aparece também em tela cheia exclusiva. Durante o jogo, <b>Shift+F2</b> mostra
-        ou esconde o contador. Vale para os jogos que o launcher abre pelo .exe (repacks e adicionados) feitos em DirectX 10, 11 ou 12.
+        ou esconde o contador. Vale para os jogos que o launcher abre pelo .exe (repacks e adicionados) feitos em DirectX 9, 10, 11, 12 ou OpenGL (Vulkan ainda não).
         Jogos abertos pela Steam e jogos com anti-cheat (Easy Anti-Cheat, BattlEye…) ficam de fora, por segurança.
       </p>
       <label className="check">

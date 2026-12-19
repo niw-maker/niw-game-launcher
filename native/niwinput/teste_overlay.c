@@ -6,16 +6,20 @@
 #include <d3d11.h>
 #include <d3d12.h>
 #include <dxgi1_4.h>
+#include <d3d9.h>
+#include <GL/gl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-static HWND janela(void) {
+static HWND janela(int foraDaTela) {
     WNDCLASSW wc; memset(&wc, 0, sizeof wc);
     wc.lpfnWndProc = DefWindowProcW; wc.hInstance = GetModuleHandleW(NULL); wc.lpszClassName = L"TesteOverlay";
     RegisterClassW(&wc);
     HWND w = CreateWindowExW(0, L"TesteOverlay", L"Teste do overlay", WS_OVERLAPPEDWINDOW, 0, 0, 1280, 720, NULL, NULL, wc.hInstance, NULL);
-    ShowWindow(w, SW_SHOWMINNOACTIVE);
+    // OpenGL minimizado não tem imagem para ler: abre fora da tela, sem tirar o foco de ninguém
+    if (foraDaTela) { SetWindowPos(w, NULL, -4000, -4000, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE); ShowWindow(w, SW_SHOWNOACTIVATE); }
+    else ShowWindow(w, SW_SHOWMINNOACTIVE);
     return w;
 }
 
@@ -104,10 +108,57 @@ static int d3d12(HWND w, DWORD ate) {
     return 0;
 }
 
+static int d3d9(HWND w, DWORD ate) {
+    IDirect3D9 *d = Direct3DCreate9(D3D_SDK_VERSION);
+    D3DPRESENT_PARAMETERS pp; memset(&pp, 0, sizeof pp);
+    pp.Windowed = TRUE; pp.SwapEffect = D3DSWAPEFFECT_DISCARD; pp.BackBufferFormat = D3DFMT_X8R8G8B8; pp.BackBufferWidth = 1280; pp.BackBufferHeight = 720; pp.hDeviceWindow = w;
+    IDirect3DDevice9 *dev;
+    if (!d || FAILED(IDirect3D9_CreateDevice(d, D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, w, D3DCREATE_HARDWARE_VERTEXPROCESSING, &pp, &dev))) return 1;
+    int n = 0;
+    while (GetTickCount() < ate) {
+        bombeia();
+        IDirect3DDevice9_Clear(dev, 0, NULL, D3DCLEAR_TARGET, D3DCOLOR_XRGB(26, 77, 204), 1, 0);
+        // estado do jogo que o overlay não pode mudar
+        IDirect3DDevice9_SetRenderState(dev, D3DRS_CULLMODE, D3DCULL_CW);
+        IDirect3DDevice9_BeginScene(dev); IDirect3DDevice9_EndScene(dev);
+        IDirect3DDevice9_Present(dev, NULL, NULL, NULL, NULL);
+        DWORD cull = 0; IDirect3DDevice9_GetRenderState(dev, D3DRS_CULLMODE, &cull);
+        if (cull != D3DCULL_CW) { printf("ERRO: o estado do jogo mudou depois do Present\n"); return 2; }
+        n++;
+    }
+    printf("d3d9 quadros=%d vtable=%p Present=%p\n", n, *(void **)dev, (*(void ***)dev)[17]);
+    return 0;
+}
+
+static int opengl(HWND w, DWORD ate) {
+    HDC dc = GetDC(w);
+    PIXELFORMATDESCRIPTOR pfd; memset(&pfd, 0, sizeof pfd);
+    pfd.nSize = sizeof pfd; pfd.nVersion = 1; pfd.dwFlags = PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER;
+    pfd.iPixelType = PFD_TYPE_RGBA; pfd.cColorBits = 32; pfd.cAlphaBits = 8;
+    SetPixelFormat(dc, ChoosePixelFormat(dc, &pfd), &pfd);
+    HGLRC ctx = wglCreateContext(dc);
+    if (!ctx || !wglMakeCurrent(dc, ctx)) return 1;
+    int n = 0;
+    while (GetTickCount() < ate) {
+        bombeia();
+        glViewport(0, 0, 1280, 720);
+        glClearColor(0.1f, 0.3f, 0.8f, 1); glClear(GL_COLOR_BUFFER_BIT);
+        glEnable(GL_CULL_FACE); // estado do jogo que o overlay não pode mudar
+        SwapBuffers(dc);
+        if (!glIsEnabled(GL_CULL_FACE) || glIsEnabled(GL_BLEND)) { printf("ERRO: o estado do jogo mudou depois do SwapBuffers\n"); return 2; }
+        n++;
+    }
+    printf("opengl quadros=%d\n", n);
+    return 0;
+}
+
 int main(int argc, char **argv) {
-    int qual = argc > 1 ? atoi(argv[1]) : 11;
+    const char *qual = argc > 1 ? argv[1] : "11";
     DWORD ate = GetTickCount() + (argc > 2 ? atoi(argv[2]) : 4) * 1000;
-    HWND w = janela();
+    HWND w = janela(!strcmp(qual, "gl"));
     Sleep(800); // o overlay prepara as trocas numa thread própria
-    return qual == 12 ? d3d12(w, ate) : d3d11(w, ate);
+    if (!strcmp(qual, "12")) return d3d12(w, ate);
+    if (!strcmp(qual, "9")) return d3d9(w, ate);
+    if (!strcmp(qual, "gl")) return opengl(w, ate);
+    return d3d11(w, ate);
 }

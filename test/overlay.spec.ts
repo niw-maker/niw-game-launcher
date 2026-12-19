@@ -41,15 +41,16 @@ describe('overlay de FPS', () => {
     expect((await n.wrap(r, r.exe_path, [], jogo))!.env).toMatchObject({ NIWINPUT_CONTROLE: '1', NIWINPUT_FPS: '1' });
   });
 
-  // jogo de teste em Direct3D 11 e 12 (native/niwinput/teste_overlay.c), aberto com o overlay: o quadro tem que sair com o contador
+  // jogo de teste em Direct3D 9, 11, 12 e OpenGL (native/niwinput/teste_overlay.c), aberto com o overlay: o quadro tem que sair com o contador
   const teste = process.env.NIWGL_TESTE_OVERLAY; // caminho do teste_overlay.exe compilado
-  for (const q of ['11', '12']) {
-    it.skipIf(!teste || !existsSync(teste))(`desenha o contador no Direct3D ${q}`, () => {
+  const NOMES: Record<string, string> = { '9': 'Direct3D 9', gl: 'OpenGL', '11': 'Direct3D 11', '12': 'Direct3D 12' };
+  for (const q of ['9', 'gl', '11', '12']) {
+    it.skipIf(!teste || !existsSync(teste))(`desenha o contador no ${NOMES[q]}`, () => {
       const foto = join(TMP, `foto${q}.bmp`), log = join(TMP, `log${q}.txt`);
-      execFileSync(join(RES, 'x64', 'niwinput-iniciar.exe'), ['--esperar', '--', teste!, q, '3'], {
+      execFileSync(join(RES, 'x64', 'niwinput-iniciar.exe'), ['--esperar', '--', teste!, q, '5'], {
         env: { ...process.env, NIWINPUT_LOG: log, NIWINPUT_FPS: '1', NIWINPUT_CONTROLE: '0', NIWINPUT_OVERLAY_FOTO: foto }, timeout: 30_000,
       });
-      expect(readFileSync(log, 'utf8')).toContain(`desenhando no Direct3D ${q}`);
+      expect(readFileSync(log, 'utf8')).toContain(`desenhando no ${NOMES[q]}`);
       // canto superior esquerdo escuro (fundo do contador) e o meio da tela no azul do jogo
       const b = readFileSync(foto), larg = b.readInt32LE(18), px = (x: number, y: number) => { const o = 54 + (y * larg + x) * 4; return [b[o + 2], b[o + 1], b[o]]; };
       const canto = px(12, 12), meio = px(640, 360);

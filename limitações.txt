@@ -1,0 +1,44 @@
+LIMITAÇÕES DO NIW GAME LAUNCHER (o que ainda não funciona ou tem ressalva)
+Atualizado pelo Claude a cada rodada. Mais recente em cima.
+
+============================================================
+v0.16.0 — Contador de FPS também em DirectX 9 e OpenGL (19/12/2026)
+============================================================
+- Agora funciona em DirectX 9, 10, 11, 12 e OpenGL, em 64 e 32 bits (testado num "jogo" de teste
+  em cada um). Ainda NÃO aparece em jogos Vulkan.
+- DirectX 9: só quando o jogo cria o Direct3D pelo jeito normal (importação do Direct3DCreate9).
+  Não funciona no Direct3D 9Ex (usado por poucos jogos) nem em jogos que carregam o DirectX 9 por
+  conta própria no meio do caminho; nesses o contador não aparece.
+- OpenGL: só desenha em contextos de "compatibilidade" (a maioria dos jogos antigos e emuladores).
+  Jogos em OpenGL "core" (alguns mais novos) só contam os quadros, sem mostrar.
+- OpenGL: o launcher pega o SwapBuffers das importações do jogo. Jogos que buscam essa função por
+  conta própria (por nome, em tempo de execução) ficam sem contador.
+- Jogos com DXVK (DirectX traduzido para Vulkan, dxgi.dll/d3d11.dll na pasta do jogo): não testado;
+  pode não mostrar o contador.
+
+============================================================
+v0.15.0 — Contador de FPS dentro do jogo (19/12/2026)
+============================================================
+- Funcionava em DirectX 10, 11 e 12 (na v0.16.0 entraram DirectX 9 e OpenGL).
+- Só vale para jogos que o launcher abre pelo .exe (repacks e adicionados). Jogos abertos pela Steam
+  não recebem (é a Steam que abre o processo). Para esses, use o contador da própria Steam.
+- Jogos com anti-cheat (Easy Anti-Cheat, BattlEye, Vanguard, nProtect, XignCode) ficam de fora de
+  propósito, para não arriscar banimento.
+- Tela cheia exclusiva usa o mesmo caminho do desenho em janela, mas não foi testada num jogo real.
+- Shift+F2 é fixo (ainda não dá para trocar o atalho).
+- Se o jogo tiver duas telas de desenho ao mesmo tempo (raro), o FPS soma as duas.
+- Se der qualquer erro ao desenhar, o overlay se desliga sozinho naquele jogo (o jogo segue normal);
+  o motivo fica no registro do Niw Input.
+
+============================================================
+Coisas anteriores que continuam valendo
+============================================================
+- gofile e sites parecidos: o download é feito por uma janela do launcher (você clica no botão do site).
+  Não usamos a API premium do gofile como o Hydra faz.
+- TorBox: só serve para torrents (não para gofile).
+- Tempo para zerar vem da IGDB (o HowLongToBeat bloqueia consultas automáticas). Jogos pouco conhecidos
+  podem ficar sem tempo; tempos absurdos (acima de 300 h ou fora de ordem) são descartados.
+- Metadados já buscados antes da v0.14.1 mantêm o nome da pasta até usar "Corrigir capa e dados".
+- Instalador da FitGirl do Demon Slayer (erro unarc -11): causa não descoberta.
+- Lixeira do Windows corrompida (guarda dezenas de GB escondidos): o launcher não mexe na lixeira por
+  decisão sua; detalhes registrados no ai-memory.

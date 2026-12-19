@@ -100,6 +100,10 @@ static BYTE *criaAtlas(void) {
     return rgba;
 }
 
+// o atlas é feito uma vez e reaproveitado (Direct3D 9/11/12 e OpenGL)
+static BYTE *g_atlas;
+static BYTE *pegaAtlas(void) { if (!g_atlas) g_atlas = criaAtlas(); return g_atlas; }
+
 // ---------------------------------------------------------------- recursos de desenho
 typedef struct { float x, y, u, v, r, g, b, a; } Vertice;
 #define MAX_VERT (6 * 64)
@@ -156,7 +160,7 @@ static int criaRecursos(void) {
     D3D11_BUFFER_DESC bd; memset(&bd, 0, sizeof bd);
     bd.ByteWidth = sizeof(Vertice) * MAX_VERT; bd.Usage = D3D11_USAGE_DYNAMIC; bd.BindFlags = D3D11_BIND_VERTEX_BUFFER; bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
     ok = ok && SUCCEEDED(ID3D11Device_CreateBuffer(d, &bd, NULL, &g_d.vb));
-    BYTE *atlas = ok ? criaAtlas() : NULL;
+    BYTE *atlas = ok ? pegaAtlas() : NULL;
     if (atlas) {
         D3D11_TEXTURE2D_DESC td; memset(&td, 0, sizeof td);
         td.Width = ATLAS_W; td.Height = ATLAS_H; td.MipLevels = 1; td.ArraySize = 1; td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -164,7 +168,7 @@ static int criaRecursos(void) {
         D3D11_SUBRESOURCE_DATA sd = { atlas, ATLAS_W * 4, 0 };
         ID3D11Texture2D *tex = NULL;
         ok = SUCCEEDED(ID3D11Device_CreateTexture2D(d, &td, &sd, &tex)) && SUCCEEDED(ID3D11Device_CreateShaderResourceView(d, (ID3D11Resource *)tex, NULL, &g_d.srv));
-        SOLTA(tex); free(atlas);
+        SOLTA(tex);
     } else ok = 0;
     D3D11_SAMPLER_DESC sm; memset(&sm, 0, sizeof sm);
     sm.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR; sm.AddressU = sm.AddressV = sm.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP; sm.MaxLOD = D3D11_FLOAT32_MAX;
@@ -208,6 +212,43 @@ static float texto(const char *s, float x, float y, float esc, const float *c, f
     return x;
 }
 
+// monta em g_v (coordenadas -1..1) a caixa do contador para uma tela W x H (igual em todas as APIs)
+static void montaContador(float W, float H) {
+    float esc = H / 1620.0f; if (esc < 0.4f) esc = 0.4f;
+    char num[16], ms[24];
+    if (g_fps > 0) sprintf_s(num, sizeof num, "%d", (int)(g_fps + 0.5f)); else strcpy_s(num, sizeof num, "--");
+    if (g_ms > 0) sprintf_s(ms, sizeof ms, "  %.1f ms", g_ms); else ms[0] = 0;
+    static const float verde[4] = { 0.64f, 0.90f, 0.21f, 1 }, branco[4] = { 1, 1, 1, 1 }, cinza[4] = { 0.75f, 0.75f, 0.78f, 1 }, fundo[4] = { 0, 0, 0, 0.6f };
+    float pad = 10 * esc, larg = largTexto(num, esc) + largTexto(" FPS", esc) + largTexto(ms, esc * 0.8f), alt = g_altLetra * esc;
+    float margem = 12 * esc;
+    float x = (opt_fpsPos & 1) ? W - margem - larg - 2 * pad : margem;
+    float y = (opt_fpsPos & 2) ? H - margem - alt - 2 * pad : margem;
+    g_nv = 0;
+    quad(x, y, x + larg + 2 * pad, y + alt + 2 * pad, g_uBranco, g_vBranco, g_uBranco, g_vBranco, fundo, W, H);
+    float cx = texto(num, x + pad, y + pad, esc, verde, W, H);
+    cx = texto(" FPS", cx, y + pad, esc, branco, W, H);
+    texto(ms, cx, y + pad + alt * 0.12f, esc * 0.8f, cinza, W, H);
+}
+
+// grava um .bmp de cima para baixo a partir de linhas BGRA (teste)
+static void gravaBmp(const BYTE *px, int W, int H, int passo, int deBaixoPraCima, int trocaRB) {
+    HANDLE f = CreateFileW(g_foto, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) return;
+    DWORD tam = W * H * 4, w;
+    BITMAPFILEHEADER fh = { 0x4D42, sizeof fh + sizeof(BITMAPINFOHEADER) + tam, 0, 0, sizeof fh + sizeof(BITMAPINFOHEADER) };
+    BITMAPINFOHEADER ih; memset(&ih, 0, sizeof ih);
+    ih.biSize = sizeof ih; ih.biWidth = W; ih.biHeight = -H; ih.biPlanes = 1; ih.biBitCount = 32;
+    WriteFile(f, &fh, sizeof fh, &w, NULL); WriteFile(f, &ih, sizeof ih, &w, NULL);
+    BYTE *linha = (BYTE *)malloc(W * 4);
+    for (int y = 0; linha && y < H; y++) {
+        memcpy(linha, px + (deBaixoPraCima ? H - 1 - y : y) * passo, W * 4);
+        if (trocaRB) for (int x = 0; x < W; x++) { BYTE t = linha[x * 4]; linha[x * 4] = linha[x * 4 + 2]; linha[x * 4 + 2] = t; }
+        WriteFile(f, linha, W * 4, &w, NULL);
+    }
+    free(linha); CloseHandle(f);
+    logf_("overlay: foto do quadro salva");
+}
+
 static DXGI_FORMAT formatoDeDesenho(DXGI_FORMAT f) {
     switch (f) {
     case DXGI_FORMAT_R8G8B8A8_TYPELESS: return DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -231,22 +272,7 @@ static void salvaFoto(ID3D11Texture2D *tex, const D3D11_TEXTURE2D_DESC *td) {
     ID3D11DeviceContext_CopyResource(g_d.ctx, (ID3D11Resource *)st, (ID3D11Resource *)tex);
     D3D11_MAPPED_SUBRESOURCE m;
     if (SUCCEEDED(ID3D11DeviceContext_Map(g_d.ctx, (ID3D11Resource *)st, 0, D3D11_MAP_READ, 0, &m))) {
-        HANDLE f = CreateFileW(g_foto, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
-        if (f != INVALID_HANDLE_VALUE) {
-            DWORD tam = td->Width * td->Height * 4, w;
-            BITMAPFILEHEADER fh = { 0x4D42, sizeof fh + sizeof(BITMAPINFOHEADER) + tam, 0, 0, sizeof fh + sizeof(BITMAPINFOHEADER) };
-            BITMAPINFOHEADER ih; memset(&ih, 0, sizeof ih);
-            ih.biSize = sizeof ih; ih.biWidth = td->Width; ih.biHeight = -(LONG)td->Height; ih.biPlanes = 1; ih.biBitCount = 32;
-            WriteFile(f, &fh, sizeof fh, &w, NULL); WriteFile(f, &ih, sizeof ih, &w, NULL);
-            BYTE *linha = (BYTE *)malloc(td->Width * 4);
-            for (UINT y = 0; linha && y < td->Height; y++) {
-                memcpy(linha, (BYTE *)m.pData + y * m.RowPitch, td->Width * 4);
-                if (rgb) for (UINT x = 0; x < td->Width; x++) { BYTE t = linha[x * 4]; linha[x * 4] = linha[x * 4 + 2]; linha[x * 4 + 2] = t; }
-                WriteFile(f, linha, td->Width * 4, &w, NULL);
-            }
-            free(linha); CloseHandle(f);
-            logf_("overlay: foto do quadro salva");
-        }
+        gravaBmp((const BYTE *)m.pData, td->Width, td->Height, m.RowPitch, 0, rgb);
         ID3D11DeviceContext_Unmap(g_d.ctx, (ID3D11Resource *)st, 0);
     }
     SOLTA(st);
@@ -261,20 +287,7 @@ static void desenhaEm(ID3D11Texture2D *tex) {
     ID3D11RenderTargetView *rtv = NULL;
     if (FAILED(ID3D11Device_CreateRenderTargetView(g_d.dev, (ID3D11Resource *)tex, &rd, &rtv))) { g_falhas++; return; }
     float W = (float)td.Width, H = (float)td.Height;
-    float esc = H / 1620.0f; if (esc < 0.4f) esc = 0.4f;
-    char num[16], ms[24];
-    if (g_fps > 0) sprintf_s(num, sizeof num, "%d", (int)(g_fps + 0.5f)); else strcpy_s(num, sizeof num, "--");
-    if (g_ms > 0) sprintf_s(ms, sizeof ms, "  %.1f ms", g_ms); else ms[0] = 0;
-    static const float verde[4] = { 0.64f, 0.90f, 0.21f, 1 }, branco[4] = { 1, 1, 1, 1 }, cinza[4] = { 0.75f, 0.75f, 0.78f, 1 }, fundo[4] = { 0, 0, 0, 0.6f };
-    float pad = 10 * esc, larg = largTexto(num, esc) + largTexto(" FPS", esc) + largTexto(ms, esc * 0.8f), alt = g_altLetra * esc;
-    float margem = 12 * esc;
-    float x = (opt_fpsPos & 1) ? W - margem - larg - 2 * pad : margem;
-    float y = (opt_fpsPos & 2) ? H - margem - alt - 2 * pad : margem;
-    g_nv = 0;
-    quad(x, y, x + larg + 2 * pad, y + alt + 2 * pad, g_uBranco, g_vBranco, g_uBranco, g_vBranco, fundo, W, H);
-    float cx = texto(num, x + pad, y + pad, esc, verde, W, H);
-    cx = texto(" FPS", cx, y + pad, esc, branco, W, H);
-    texto(ms, cx, y + pad + alt * 0.12f, esc * 0.8f, cinza, W, H);
+    montaContador(W, H);
     D3D11_MAPPED_SUBRESOURCE m;
     if (SUCCEEDED(ID3D11DeviceContext_Map(g_d.ctx, (ID3D11Resource *)g_d.vb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
         memcpy(m.pData, g_v, sizeof(Vertice) * g_nv);
@@ -299,7 +312,7 @@ static void desenhaEm(ID3D11Texture2D *tex) {
         ID3D11DeviceContext_OMSetRenderTargets(c, 0, NULL, NULL);
     }
     SOLTA(rtv);
-    if (g_foto[0] && !g_fotoFeita && g_quadrosTotal > 240) { g_fotoFeita = 1; salvaFoto(tex, &td); }
+    if (g_foto[0] && !g_fotoFeita && g_quadrosTotal > 60 && g_fps > 0) { g_fotoFeita = 1; salvaFoto(tex, &td); }
 }
 
 // ---------------------------------------------------------------- caminhos D3D11 e D3D12
@@ -522,14 +535,15 @@ static int preparaD3D12(void) {
     return ok;
 }
 
-// espera o jogo carregar a parte gráfica e prepara as trocas (fora do DllMain)
+#include "overlay_9gl.c"
+
+// espera o jogo carregar a parte gráfica e prepara as trocas (fora do DllMain); o OpenGL vai pelas importações
 static DWORD WINAPI vigiaGraficos(LPVOID p) {
     (void)p;
     int f11 = 0, f12 = 0, ok11 = 0, ok12 = 0;
     for (int i = 0; i < 1200 && !(ok11 && ok12); i++) { // até 5 minutos
         if (!ok11 && f11 < 3 && GetModuleHandleW(L"dxgi.dll")) { ok11 = preparaD3D11(); if (!ok11) f11++; }
         if (!ok12 && f12 < 3 && GetModuleHandleW(L"d3d12.dll")) { ok12 = preparaD3D12(); if (!ok12) f12++; }
-        if (ok11 && !GetModuleHandleW(L"d3d12.dll") && i > 240) break; // 1 minuto sem Direct3D 12: só o 11
         Sleep(250);
     }
     return 0;
@@ -543,6 +557,7 @@ static void ligaOverlay(void) {
     if (!opt_overlay) return;
     g_fpsVisivel = opt_fps;
     g_tlsDentro = TlsAlloc();
+    ligaImportacoesGraficas();
     HANDLE t = CreateThread(NULL, 0, vigiaGraficos, NULL, 0, NULL);
     if (t) CloseHandle(t);
 }
