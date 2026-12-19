@@ -2,6 +2,19 @@ LIMITAÇÕES DO NIW GAME LAUNCHER (o que ainda não funciona ou tem ressalva)
 Atualizado pelo Claude a cada rodada. Mais recente em cima.
 
 ============================================================
+v0.17.0 — Contador de FPS também em Vulkan (19/12/2026)
+============================================================
+- Vulkan funciona por uma "camada" oficial do Vulkan que o launcher liga só no jogo que ele abre (por
+  variável de ambiente; nada é gravado no registro do Windows).
+- Se o LAUNCHER estiver rodando como ADMINISTRADOR, o Windows/Vulkan ignora essa variável por segurança
+  e a camada não entra: jogos Vulkan ficam sem contador (exceto em placas NVIDIA, que às vezes mostram o
+  Vulkan por baixo com DirectX 12; aí a DLL desenha). Abra o launcher normal, sem "Executar como administrador".
+- Testado em 64 bits (jogo de teste). A versão 32 bits foi compilada e exporta as funções certas, mas não
+  deu para rodar um jogo de teste Vulkan de 32 bits (o Vulkan SDK não traz a biblioteca de 32 bits).
+- Outras camadas Vulkan instaladas no PC (RivaTuner, OBS, Overwolf, Steam, GOG, Epic) continuam funcionando
+  junto; se duas mostrarem FPS, aparecem os dois contadores.
+
+============================================================
 v0.16.1 — Espaço em disco e restos de jogos apagados (19/12/2026)
 ============================================================
 - Espaço em disco: só é conferido quando a fonte informa o tamanho do download (a maioria informa).
@@ -19,7 +32,7 @@ v0.16.1 — Espaço em disco e restos de jogos apagados (19/12/2026)
 v0.16.0 — Contador de FPS também em DirectX 9 e OpenGL (19/12/2026)
 ============================================================
 - Agora funciona em DirectX 9, 10, 11, 12 e OpenGL, em 64 e 32 bits (testado num "jogo" de teste
-  em cada um). Ainda NÃO aparece em jogos Vulkan.
+  em cada um). (Vulkan entrou na v0.17.0.)
 - DirectX 9: só quando o jogo cria o Direct3D pelo jeito normal (importação do Direct3DCreate9).
   Não funciona no Direct3D 9Ex (usado por poucos jogos) nem em jogos que carregam o DirectX 9 por
   conta própria no meio do caminho; nesses o contador não aparece.

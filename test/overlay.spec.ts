@@ -59,3 +59,20 @@ describe('overlay de FPS', () => {
     });
   }
 });
+
+// Vulkan: a camada niwvk só entra em processos sem administrador (o loader do Vulkan ignora as variáveis
+// quando está elevado), então este teste só roda num terminal comum
+function elevado(): boolean { try { execFileSync('net', ['session'], { stdio: 'ignore' }); return true; } catch { return false; } }
+describe('overlay de FPS no Vulkan', () => {
+  const teste = process.env.NIWGL_TESTE_OVERLAY;
+  it.skipIf(!teste || !existsSync(teste) || elevado())('a camada desenha e a DLL não desenha por cima (NVIDIA apresenta Vulkan pela DXGI)', () => {
+    const foto = join(TMP, 'fotovk.bmp'), log = join(TMP, 'logvk.txt');
+    rmSync(log, { force: true });
+    execFileSync(join(RES, 'x64', 'niwinput-iniciar.exe'), ['--esperar', '--', teste!, 'vk', '5'], {
+      env: { ...process.env, VK_ADD_IMPLICIT_LAYER_PATH: join(RES, 'x64'), NIWINPUT_LOG: log, NIWINPUT_FPS: '1', NIWINPUT_CONTROLE: '0', NIWINPUT_OVERLAY_FOTO: foto }, timeout: 30_000,
+    });
+    const txt = readFileSync(log, 'utf8');
+    expect(txt).toContain('desenhando no Vulkan');
+    expect(txt).not.toContain('desenhando no Direct3D');
+  });
+});

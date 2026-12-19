@@ -78,7 +78,9 @@ export class NiwInput {
     return {
       file: iniciar,
       args: ['--dir', cwd, '--', exe, ...args],
-      env: { ...process.env, NIWINPUT_LOG: log, NIWINPUT_SEM_OVERLAY: this.semOverlay() ? '1' : '0', NIWINPUT_SIAPI: siapi, NIWINPUT_CONTROLE: controle ? '1' : '0', NIWINPUT_FPS: ov.fps ? '1' : '0', NIWINPUT_FPS_POS: String(ov.pos) },
+      env: { ...process.env, NIWINPUT_LOG: log, NIWINPUT_SEM_OVERLAY: this.semOverlay() ? '1' : '0', NIWINPUT_SIAPI: siapi, NIWINPUT_CONTROLE: controle ? '1' : '0', NIWINPUT_FPS: ov.fps ? '1' : '0', NIWINPUT_FPS_POS: String(ov.pos),
+        // jogos Vulkan: a camada do overlay (niwvk.json) entra só neste jogo, pela variável; nada vai para o registro
+        VK_ADD_IMPLICIT_LAYER_PATH: [join(this.resDir, pe.arch), process.env.VK_ADD_IMPLICIT_LAYER_PATH].filter(Boolean).join(';') },
     };
   }
 

@@ -8,6 +8,10 @@
 #include <dxgi1_4.h>
 #include <d3d9.h>
 #include <GL/gl.h>
+#ifdef COM_VULKAN
+#define VK_USE_PLATFORM_WIN32_KHR
+#include <vulkan/vulkan.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -152,13 +156,80 @@ static int opengl(HWND w, DWORD ate) {
     return 0;
 }
 
+#ifdef COM_VULKAN
+// Vulkan: limpa a imagem de azul e apresenta (a camada do overlay, se ativa, desenha por cima)
+static int vulkan(HWND w, DWORD ate) {
+    const char *extI[] = { VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME };
+    VkApplicationInfo app = { VK_STRUCTURE_TYPE_APPLICATION_INFO }; app.apiVersion = VK_API_VERSION_1_1;
+    VkInstanceCreateInfo ii = { VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO }; ii.pApplicationInfo = &app; ii.enabledExtensionCount = 2; ii.ppEnabledExtensionNames = extI;
+    VkInstance inst; if (vkCreateInstance(&ii, NULL, &inst) != VK_SUCCESS) return 1;
+    VkWin32SurfaceCreateInfoKHR si = { VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR }; si.hinstance = GetModuleHandleW(NULL); si.hwnd = w;
+    VkSurfaceKHR sup; if (vkCreateWin32SurfaceKHR(inst, &si, NULL, &sup) != VK_SUCCESS) return 3;
+    uint32_t nf = 4; VkPhysicalDevice fis[4]; vkEnumeratePhysicalDevices(inst, &nf, fis);
+    VkPhysicalDevice f = fis[0]; uint32_t fam = 0, nq = 16; VkQueueFamilyProperties qp[16];
+    vkGetPhysicalDeviceQueueFamilyProperties(f, &nq, qp);
+    for (uint32_t i = 0; i < nq; i++) { VkBool32 ok = 0; vkGetPhysicalDeviceSurfaceSupportKHR(f, i, sup, &ok); if (ok && (qp[i].queueFlags & VK_QUEUE_GRAPHICS_BIT)) { fam = i; break; } }
+    float pri = 1; VkDeviceQueueCreateInfo qi = { VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO }; qi.queueFamilyIndex = fam; qi.queueCount = 1; qi.pQueuePriorities = &pri;
+    const char *extD[] = { VK_KHR_SWAPCHAIN_EXTENSION_NAME };
+    VkDeviceCreateInfo di = { VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO }; di.queueCreateInfoCount = 1; di.pQueueCreateInfos = &qi; di.enabledExtensionCount = 1; di.ppEnabledExtensionNames = extD;
+    VkDevice dev; if (vkCreateDevice(f, &di, NULL, &dev) != VK_SUCCESS) return 4;
+    VkQueue q; vkGetDeviceQueue(dev, fam, 0, &q);
+    VkSurfaceCapabilitiesKHR cap; vkGetPhysicalDeviceSurfaceCapabilitiesKHR(f, sup, &cap);
+    VkSwapchainCreateInfoKHR sc = { VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR };
+    sc.surface = sup; sc.minImageCount = cap.minImageCount + 1; sc.imageFormat = VK_FORMAT_B8G8R8A8_UNORM; sc.imageColorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+    sc.imageExtent.width = 1280; sc.imageExtent.height = 720; sc.imageArrayLayers = 1; sc.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    sc.preTransform = cap.currentTransform; sc.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR; sc.presentMode = VK_PRESENT_MODE_FIFO_KHR; sc.clipped = VK_TRUE;
+    VkSwapchainKHR troca; if (vkCreateSwapchainKHR(dev, &sc, NULL, &troca) != VK_SUCCESS) return 5;
+    uint32_t ni = 8; VkImage img[8]; vkGetSwapchainImagesKHR(dev, troca, &ni, img);
+    VkCommandPoolCreateInfo pci = { VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO }; pci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT; pci.queueFamilyIndex = fam;
+    VkCommandPool pool; vkCreateCommandPool(dev, &pci, NULL, &pool);
+    VkCommandBufferAllocateInfo ca = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO }; ca.commandPool = pool; ca.commandBufferCount = 1;
+    VkCommandBuffer cb; vkAllocateCommandBuffers(dev, &ca, &cb);
+    VkSemaphoreCreateInfo sei = { VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO }; VkSemaphore pegou, pronto;
+    vkCreateSemaphore(dev, &sei, NULL, &pegou); vkCreateSemaphore(dev, &sei, NULL, &pronto);
+    int n = 0;
+    while (GetTickCount() < ate) {
+        bombeia();
+        uint32_t idx; if (vkAcquireNextImageKHR(dev, troca, UINT64_MAX, pegou, VK_NULL_HANDLE, &idx) != VK_SUCCESS) break;
+        VkCommandBufferBeginInfo bi = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
+        vkResetCommandBuffer(cb, 0); vkBeginCommandBuffer(cb, &bi);
+        VkImageMemoryBarrier b = { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
+        b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED; b.image = img[idx];
+        b.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT; b.subresourceRange.levelCount = 1; b.subresourceRange.layerCount = 1;
+        b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED; b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL; b.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &b);
+        VkClearColorValue cor = { { 0.1f, 0.3f, 0.8f, 1 } };
+        vkCmdClearColorImage(cb, img[idx], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &cor, 1, &b.subresourceRange);
+        b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL; b.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR; b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT; b.dstAccessMask = 0;
+        vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, NULL, 0, NULL, 1, &b);
+        vkEndCommandBuffer(cb);
+        VkPipelineStageFlags est = VK_PIPELINE_STAGE_TRANSFER_BIT;
+        VkSubmitInfo sub = { VK_STRUCTURE_TYPE_SUBMIT_INFO }; sub.waitSemaphoreCount = 1; sub.pWaitSemaphores = &pegou; sub.pWaitDstStageMask = &est;
+        sub.commandBufferCount = 1; sub.pCommandBuffers = &cb; sub.signalSemaphoreCount = 1; sub.pSignalSemaphores = &pronto;
+        vkQueueSubmit(q, 1, &sub, VK_NULL_HANDLE);
+        VkPresentInfoKHR pi = { VK_STRUCTURE_TYPE_PRESENT_INFO_KHR }; pi.waitSemaphoreCount = 1; pi.pWaitSemaphores = &pronto; pi.swapchainCount = 1; pi.pSwapchains = &troca; pi.pImageIndices = &idx;
+        vkQueuePresentKHR(q, &pi);
+        vkQueueWaitIdle(q);
+        n++;
+    }
+    vkDeviceWaitIdle(dev);
+    vkDestroySemaphore(dev, pegou, NULL); vkDestroySemaphore(dev, pronto, NULL); vkDestroyCommandPool(dev, pool, NULL);
+    vkDestroySwapchainKHR(dev, troca, NULL); vkDestroyDevice(dev, NULL); vkDestroySurfaceKHR(inst, sup, NULL); vkDestroyInstance(inst, NULL);
+    printf("vulkan quadros=%d\n", n);
+    return 0;
+}
+#endif
+
 int main(int argc, char **argv) {
     const char *qual = argc > 1 ? argv[1] : "11";
     DWORD ate = GetTickCount() + (argc > 2 ? atoi(argv[2]) : 4) * 1000;
-    HWND w = janela(!strcmp(qual, "gl"));
+    HWND w = janela(!strcmp(qual, "gl") || !strcmp(qual, "vk"));
     Sleep(800); // o overlay prepara as trocas numa thread própria
     if (!strcmp(qual, "12")) return d3d12(w, ate);
     if (!strcmp(qual, "9")) return d3d9(w, ate);
     if (!strcmp(qual, "gl")) return opengl(w, ate);
+#ifdef COM_VULKAN
+    if (!strcmp(qual, "vk")) return vulkan(w, ate);
+#endif
     return d3d11(w, ate);
 }
