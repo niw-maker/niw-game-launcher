@@ -427,6 +427,7 @@ static void inicia(void) {
 
 #include "siapi.c"
 #include "ganchos.c"
+#include "overlay.c"
 
 // ------------------------------------------------------------------ mapa de posições: Xbox reais primeiro, depois os nossos
 // pos -> (real >= 0) ou (nosso: -1 - indice)
@@ -597,9 +598,11 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD motivo, LPVOID res) {
             opt_bloquearWgi = envInt(L"NIWINPUT_BLOQUEAR_WGI", 1);
             opt_depurar = envInt(L"NIWINPUT_DEPURAR", 0);
             opt_semOverlay = envInt(L"NIWINPUT_SEM_OVERLAY", 0);
-            siLiga();
+            opt_controle = envInt(L"NIWINPUT_CONTROLE", 1);
+            if (opt_controle) siLiga();
             ligaGanchos();
-            logf_("Niw Input %s entrou em %s (%s bits, modo injetado; esconder PS=%d, bloquear WGI=%d)", NIW_VERSAO, g_exe, sizeof(void *) == 8 ? "64" : "32", opt_esconderPs, opt_bloquearWgi);
+            ligaOverlay();
+            logf_("Niw Input %s entrou em %s (%s bits, modo injetado; controle=%d, esconder PS=%d, bloquear WGI=%d, FPS=%d)", NIW_VERSAO, g_exe, sizeof(void *) == 8 ? "64" : "32", opt_controle, opt_esconderPs, opt_bloquearWgi, opt_fps);
         }
     } else if (motivo == DLL_PROCESS_DETACH) {
         logf_("jogo fechou: consultou os controles %ld vezes (%ld com controle conectado); controles PlayStation vistos: %ld", g_chamadas, g_chamadasConectado, g_padsVistos);

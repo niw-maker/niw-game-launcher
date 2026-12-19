@@ -4,7 +4,7 @@ import { api } from './format';
 import { CloudSettings } from './CloudSettings';
 import { UpdateSection } from './UpdateSection';
 import { DebridSettings } from './DebridSettings';
-import { NiwInputConfig } from './NiwInputUi';
+import { NiwInputConfig, OverlayConfigUi } from './NiwInputUi';
 import type { SteamStatus } from '@shared/types';
 
 export function SettingsPage({ onToast, onChanged }: { onToast: (t: string) => void; onChanged: () => void }) {
@@ -51,6 +51,8 @@ export function SettingsPage({ onToast, onChanged }: { onToast: (t: string) => v
       </section>
 
       <NiwInputConfig onToast={onToast} />
+
+      <OverlayConfigUi />
 
       <section>
         <h2>Importar</h2>

@@ -271,6 +271,9 @@ export interface SteamStatus {
 export type NiwInputModo = 'ligado' | 'desligado';
 /** Para quais jogos o Niw Input liga sozinho. */
 export type NiwInputPadrao = 'repacks' | 'todos' | 'nenhum';
+
+/** Overlay dentro do jogo (pela DLL do Niw Input). pos: 0 sup. esquerdo, 1 sup. direito, 2 inf. esquerdo, 3 inf. direito. */
+export interface OverlayConfig { fps: boolean; pos: 0 | 1 | 2 | 3 }
 export interface NiwInputStatus {
   modo: NiwInputModo | 'padrao';
   ligado: boolean;
@@ -399,6 +402,7 @@ export interface Api {
   niwInputPadrao(): Promise<NiwInputPadrao>;
   niwInputSetPadrao(v: NiwInputPadrao): Promise<NiwInputPadrao>;
   niwInputSemOverlay(v?: boolean): Promise<boolean>;
+  overlayConfig(v?: Partial<OverlayConfig>): Promise<OverlayConfig>;
   niwInputTeste(acao: 'iniciar' | 'parar' | 'vibrar'): Promise<{ ok: boolean; message?: string }>;
   sendFeedback(input: { kind: 'bug' | 'sugestao'; text: string; includeTech: boolean }): Promise<void>;
   defenderAdd(path: string): Promise<{ ok: boolean; message: string }>;

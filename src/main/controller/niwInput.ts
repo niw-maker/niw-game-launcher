@@ -3,11 +3,18 @@
 // Detalhes da DLL em native/niwinput/.
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
-import { join } from 'node:path';
-import type { NiwInputLeitura, NiwInputModo, NiwInputPadrao, NiwInputStatus } from '@shared/types';
+import { dirname, join } from 'node:path';
+import type { NiwInputLeitura, NiwInputModo, NiwInputPadrao, NiwInputStatus, OverlayConfig } from '@shared/types';
 import type { Db, GameRow } from '../db';
 import { readPe } from './pe';
 import { appIdReal, mapaOficial } from './steamInputMapa';
+
+/** Anti-cheats que podem acusar uma DLL de fora: nesses jogos o launcher não entra só para mostrar o FPS. */
+export function temAntiCheat(pasta: string): boolean {
+  const nomes = ['EasyAntiCheat', 'BattlEye', 'EasyAntiCheat_EOS_Setup.exe', 'EasyAntiCheat_Setup.exe', 'BEService.exe', 'vgk.sys', 'nProtect', 'XignCode', 'mhyprot2.sys'];
+  const pastas = [pasta, dirname(pasta)];
+  return pastas.some((p) => nomes.some((n) => existsSync(join(p, n))));
+}
 
 export interface ExeLaunch { file: string; args: string[]; env: NodeJS.ProcessEnv }
 
@@ -22,6 +29,9 @@ export class NiwInput {
   /** Manter a camada da Steam (overlay/Steam Input) fora dos jogos. Desligado: os convites do online-fix usam o overlay. */
   semOverlay(): boolean { return this.db.getSetting<boolean>('niwInputSemOverlay', false); }
   setSemOverlay(v: boolean) { this.db.setSetting('niwInputSemOverlay', v); }
+
+  overlay(): OverlayConfig { return { fps: false, pos: 0, ...this.db.getSetting<Partial<OverlayConfig>>('overlay', {}) }; }
+  setOverlay(v: Partial<OverlayConfig>) { this.db.setSetting('overlay', { ...this.overlay(), ...v }); }
 
   private modos(): Record<string, NiwInputModo> { return this.db.getSetting<Record<string, NiwInputModo>>('niwInputJogos', {}); }
 
@@ -43,7 +53,12 @@ export class NiwInput {
 
   /** Como abrir o exe com o Niw Input (null = abrir normal). */
   async wrap(r: GameRow, exe: string, args: string[], cwd: string): Promise<ExeLaunch | null> {
-    if (!this.ligado(r) || !/\.exe$/i.test(exe)) return null;
+    if (!/\.exe$/i.test(exe)) return null;
+    // o controle (Niw Input ligado) ou só o contador de FPS; "desligado" no jogo vale para os dois
+    const controle = this.ligado(r);
+    const ov = this.overlay();
+    const soOverlay = !controle && ov.fps && this.modos()[Number(r.id)] !== 'desligado' && !temAntiCheat(dirname(exe));
+    if (!controle && !soOverlay) return null;
     const pe = readPe(exe);
     if (!pe || (pe.arch !== 'x64' && pe.arch !== 'x86')) return null;
     const iniciar = join(this.resDir, pe.arch, 'niwinput-iniciar.exe');
@@ -53,7 +68,7 @@ export class NiwInput {
     rmSync(log, { force: true }); // um registro por sessão
     // jogos com o sistema de ações da Steam (ex.: BLEACH): o mapa oficial de controle, para o Niw Input responder no lugar dela
     let siapi = '';
-    if (pe.arch === 'x64') {
+    if (controle && pe.arch === 'x64') {
       const appId = appIdReal(exe, (r.steam_appid ?? r.metadata_appid ?? null) as number | null);
       if (appId) {
         const m = await mapaOficial(appId, join(this.logDir, '..', '..', 'niwinput', 'mapas')).catch(() => null);
@@ -63,7 +78,7 @@ export class NiwInput {
     return {
       file: iniciar,
       args: ['--dir', cwd, '--', exe, ...args],
-      env: { ...process.env, NIWINPUT_LOG: log, NIWINPUT_SEM_OVERLAY: this.semOverlay() ? '1' : '0', NIWINPUT_SIAPI: siapi },
+      env: { ...process.env, NIWINPUT_LOG: log, NIWINPUT_SEM_OVERLAY: this.semOverlay() ? '1' : '0', NIWINPUT_SIAPI: siapi, NIWINPUT_CONTROLE: controle ? '1' : '0', NIWINPUT_FPS: ov.fps ? '1' : '0', NIWINPUT_FPS_POS: String(ov.pos) },
     };
   }
 

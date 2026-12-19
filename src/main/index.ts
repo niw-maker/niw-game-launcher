@@ -412,6 +412,7 @@ function registerIpc() {
   ipcMain.handle('niwinput:setModo', (_e, id: number, modo) => { niwInput.setModo(id, modo); const r = db.rawGame(id); return r ? niwInput.status(r) : null; });
   ipcMain.handle('niwinput:padrao', () => niwInput.padrao());
   ipcMain.handle('niwinput:semOverlay', (_e, v?: boolean) => { if (typeof v === 'boolean') niwInput.setSemOverlay(v); return niwInput.semOverlay(); });
+  ipcMain.handle('overlay:config', (_e, v) => { if (v) niwInput.setOverlay(v); return niwInput.overlay(); });
   ipcMain.handle('niwinput:setPadrao', (_e, v) => { niwInput.setPadrao(v); return niwInput.padrao(); });
   ipcMain.handle('niwinput:teste', (_e, acao: 'iniciar' | 'parar' | 'vibrar') => {
     try {

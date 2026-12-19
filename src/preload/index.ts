@@ -71,6 +71,7 @@ const api: Api = {
   niwInputPadrao: () => ipcRenderer.invoke('niwinput:padrao'),
   niwInputSetPadrao: (v) => ipcRenderer.invoke('niwinput:setPadrao', v),
   niwInputSemOverlay: (v) => ipcRenderer.invoke('niwinput:semOverlay', v),
+  overlayConfig: (v) => ipcRenderer.invoke('overlay:config', v),
   niwInputTeste: (acao) => ipcRenderer.invoke('niwinput:teste', acao),
   sendFeedback: (i) => ipcRenderer.invoke('feedback:send', i),
   defenderAdd: (p) => ipcRenderer.invoke('defender:add', p),

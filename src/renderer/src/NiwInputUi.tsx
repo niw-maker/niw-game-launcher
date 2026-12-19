@@ -1,7 +1,7 @@
 // Telas do Niw Input (controle próprio do launcher, sem Steam): painel do jogo e seção das Configurações.
 import { useEffect, useState } from 'react';
 import { CheckCircle2, CircleSlash, Gamepad2, Vibrate } from 'lucide-react';
-import type { Game, NiwInputLeitura, NiwInputPadrao, NiwInputStatus } from '@shared/types';
+import type { Game, NiwInputLeitura, NiwInputPadrao, NiwInputStatus, OverlayConfig } from '@shared/types';
 import { api } from './format';
 
 const PADRAO_TXT: Record<NiwInputPadrao, string> = {
@@ -144,5 +144,36 @@ function ControleDesenho({ p }: { p: NonNullable<NiwInputLeitura['posicoes'][num
         </div>
       </div>
     </div>
+  );
+}
+
+const POS_TXT = ['Canto superior esquerdo', 'Canto superior direito', 'Canto inferior esquerdo', 'Canto inferior direito'];
+
+/** Seção "Overlay nos jogos" nas Configurações: contador de FPS desenhado dentro do jogo. */
+export function OverlayConfigUi() {
+  const [c, setC] = useState<OverlayConfig | null>(null);
+  useEffect(() => { void api().overlayConfig().then(setC); }, []);
+  if (!c) return null;
+  const muda = async (v: Partial<OverlayConfig>) => setC(await api().overlayConfig(v));
+  return (
+    <section>
+      <h2>Overlay nos jogos — contador de FPS</h2>
+      <p className="muted small">
+        O launcher desenha o FPS dentro do próprio jogo, então aparece também em tela cheia exclusiva. Durante o jogo, <b>Shift+F2</b> mostra
+        ou esconde o contador. Vale para os jogos que o launcher abre pelo .exe (repacks e adicionados) feitos em DirectX 10, 11 ou 12.
+        Jogos abertos pela Steam e jogos com anti-cheat (Easy Anti-Cheat, BattlEye…) ficam de fora, por segurança.
+      </p>
+      <label className="check">
+        <input type="checkbox" checked={c.fps} onChange={(e) => void muda({ fps: e.target.checked })} />
+        Mostrar o FPS ao abrir os jogos
+      </label>
+      <div className="row">
+        <span>Posição:</span>
+        <select value={c.pos} onChange={(e) => void muda({ pos: Number(e.target.value) as OverlayConfig['pos'] })}>
+          {POS_TXT.map((t, i) => <option key={i} value={i}>{t}</option>)}
+        </select>
+      </div>
+      <p className="muted small">Desligado, o Shift+F2 continua funcionando nos jogos em que o Niw Input (controle) está ligado.</p>
+    </section>
   );
 }

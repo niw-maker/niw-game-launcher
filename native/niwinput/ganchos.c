@@ -43,6 +43,7 @@ static volatile LONG g_xinputUsado; // o jogo pediu a XInput (recebeu a do Niw I
 static volatile LONG g_nativo;      // o jogo abriu o controle PlayStation sozinho antes: suporte nativo
 static int opt_bloquearWgi = 1; // Windows.Gaming.Input indisponível
 static volatile LONG g_wgiBloqueado, g_escondidos;
+static int opt_controle = 1; // 0 = só o overlay (o Niw Input não mexe nos controles)
 static int opt_depurar; // NIWINPUT_DEPURAR=1: registra cada DLL carregada e cada classe WinRT pedida
 
 static int ehXInput(const char *n) {
@@ -85,7 +86,7 @@ static void trocaNoModulo(HMODULE m, const Troca *t, int qt) {
     if (!dir.VirtualAddress) return;
     for (IMAGE_IMPORT_DESCRIPTOR *d = (IMAGE_IMPORT_DESCRIPTOR *)(base + dir.VirtualAddress); d->Name; d++) {
         const char *dll = (const char *)(base + d->Name);
-        int dllXInput = ehXInput(dll);
+        int dllXInput = opt_controle && ehXInput(dll);
         IMAGE_THUNK_DATA *nomes = (IMAGE_THUNK_DATA *)(base + (d->OriginalFirstThunk ? d->OriginalFirstThunk : d->FirstThunk));
         IMAGE_THUNK_DATA *iat = (IMAGE_THUNK_DATA *)(base + d->FirstThunk);
         for (; nomes->u1.AddressOfData; nomes++, iat++) {
@@ -294,5 +295,7 @@ static void ligaGanchos(void) {
     };
     g_nTrocas = sizeof t / sizeof t[0];
     memcpy(g_trocas, t, sizeof t);
+    // só o overlay: troca apenas o CreateProcess (os processos filhos também recebem o overlay)
+    if (!opt_controle) { g_nTrocas = 2; g_trocas[0] = t[8]; g_trocas[1] = t[9]; }
     trocaEmTodos();
 }
