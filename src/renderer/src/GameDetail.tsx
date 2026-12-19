@@ -135,6 +135,7 @@ export function GameDetail({ game, onBack, onChanged, onToast }: Props) {
             <button onClick={() => update({ hidden: !game.hidden })}>{game.hidden ? 'Mostrar' : 'Ocultar'}</button>
             <button onClick={() => update({ trackPlaytime: !game.trackPlaytime })}>{game.trackPlaytime ? 'Não contar horas' : 'Contar horas'}</button>
             {(!game.missing || game.source === 'steam') && <button className="danger" onClick={() => setDesinstalando(true)}>Desinstalar…</button>}
+            {game.missing && game.source !== 'steam' && <button title="A pasta do jogo já foi apagada: procura configurações, entradas em Programas instalados e atalhos que ficaram para trás (saves nunca são apagados)" onClick={() => setDesinstalando(true)}>Limpar restos…</button>}
             <button className="danger" onClick={async () => { await api().removeGame(game.id); onBack(); onChanged(); }}>Remover da biblioteca</button>
           </div>
           {editing && <EditForm game={game} onSave={async (p) => { await update(p); setEditing(false); }} />}

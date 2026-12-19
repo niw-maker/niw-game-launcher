@@ -2,6 +2,20 @@ LIMITAÇÕES DO NIW GAME LAUNCHER (o que ainda não funciona ou tem ressalva)
 Atualizado pelo Claude a cada rodada. Mais recente em cima.
 
 ============================================================
+v0.16.1 — Espaço em disco e restos de jogos apagados (19/12/2026)
+============================================================
+- Espaço em disco: só é conferido quando a fonte informa o tamanho do download (a maioria informa).
+  O cálculo considera o disco da pasta de downloads; se você instalar o jogo em OUTRO disco, o aviso
+  de "pode faltar espaço na instalação" não olha esse outro disco.
+- Downloads pelo navegador do launcher (gofile etc.) e pelos debrids não sabem o tamanho antes: sem
+  checagem nesses casos.
+- "Limpar restos…" só aparece para jogos que ainda estão na biblioteca (marcados como "não encontrado
+  no disco"). Jogo que você já tirou da biblioteca não aparece. Os restos são achados pelo nome do jogo
+  (pastas em AppData/Documentos, atalhos e entradas de "Programas instalados" que apontavam para a
+  pasta dele); nomes muito diferentes do nome do jogo podem escapar.
+- Saves nunca são apagados (aparecem como "mantidos").
+
+============================================================
 v0.16.0 — Contador de FPS também em DirectX 9 e OpenGL (19/12/2026)
 ============================================================
 - Agora funciona em DirectX 9, 10, 11, 12 e OpenGL, em 64 e 32 bits (testado num "jogo" de teste

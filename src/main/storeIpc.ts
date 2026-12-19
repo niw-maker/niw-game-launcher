@@ -1,4 +1,5 @@
 // Loja de repacks (fontes do Hydra) e downloads: canais IPC.
+import { confereEspaco, espacoLivre } from './store/espaco';
 import { abrirNavegador } from './store/navegador';
 import { existsSync } from 'node:fs';
 import { app, dialog, ipcMain, safeStorage, shell, type BrowserWindow } from 'electron';
@@ -96,13 +97,16 @@ export function setupStore(db: Db, getWin: () => BrowserWindow | null, send: (ty
     if (acc.ok) db.setSetting(`debrid.${s}`, safeStorage.encryptString(token.trim()).toString('base64'));
     return { configured: acc.ok, ...acc };
   });
-  ipcMain.handle('store:download', async (_e, item: Pick<StoreOption, 'title' | 'source' | 'uris'>, via: 'direto' | DebridId = 'direto') => {
+  ipcMain.handle('store:download', async (_e, item: Pick<StoreOption, 'title' | 'source' | 'uris'> & { sizeBytes?: number | null }, via: 'direto' | DebridId = 'direto') => {
     if (!item?.uris?.length) return { ok: false, message: 'Esta opção não tem links' };
+    const espaco = confereEspaco(item.sizeBytes, espacoLivre(downloader.pasta()));
+    if (!espaco.ok) return { ok: false, message: espaco.aviso };
+    const extra = espaco.aviso ? ` ${espaco.aviso}` : '';
     if (via !== 'direto') {
-      try { downloader.addDebrid(item.title, item.source, item.uris, via); return { ok: true, message: `Enviado para o ${via === 'realdebrid' ? 'Real-Debrid' : 'TorBox'}` }; } catch (e: any) { return { ok: false, message: String(e?.message ?? e) }; }
+      try { downloader.addDebrid(item.title, item.source, item.uris, via); return { ok: true, message: `Enviado para o ${via === 'realdebrid' ? 'Real-Debrid' : 'TorBox'}.${extra}` }; } catch (e: any) { return { ok: false, message: String(e?.message ?? e) }; }
     }
     const r = await downloader.add(item.title, item.source, item.uris);
-    if (r.id) return { ok: true, message: 'Adicionado aos downloads' };
+    if (r.id) return { ok: true, message: `Adicionado aos downloads.${extra}` };
     if (r.external) {
       // magnet sem o motor de torrent: só o programa de torrent do Windows abre
       if (/^magnet:/i.test(r.external.url)) {

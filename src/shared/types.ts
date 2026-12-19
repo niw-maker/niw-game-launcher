@@ -419,7 +419,7 @@ export interface Api {
   /** Pastas onde a loja pode baixar (as pastas vigiadas da biblioteca + a atual). */
   downloadDirChoices(): Promise<{ current: string; folders: string[] }>;
   setDownloadsDirTo(path: string): Promise<string>;
-  storeDownload(option: Pick<StoreOption, 'title' | 'source' | 'uris'>, via?: 'direto' | 'realdebrid' | 'torbox'): Promise<{ ok: boolean; message?: string; external?: boolean }>;
+  storeDownload(option: Pick<StoreOption, 'title' | 'source' | 'uris'> & { sizeBytes?: number | null }, via?: 'direto' | 'realdebrid' | 'torbox'): Promise<{ ok: boolean; message?: string; external?: boolean }>;
   debridStatus(): Promise<{ realdebrid: DebridInfo; torbox: DebridInfo }>;
   setDebridToken(service: 'realdebrid' | 'torbox', token: string | null): Promise<DebridInfo>;
   downloads(): Promise<DownloadItem[]>;

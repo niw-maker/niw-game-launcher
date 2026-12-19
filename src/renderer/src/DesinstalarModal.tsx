@@ -45,7 +45,7 @@ export function DesinstalarModal({ game, onClose, onDone, onToast }: { game: Gam
     <div className="modal-bg" onClick={apagando ? undefined : onClose}>
       <div className="modal desinstalar" onClick={(e) => e.stopPropagation()}>
         <div className="row" style={{ justifyContent: 'space-between' }}>
-          <h2 style={{ margin: 0 }}>Desinstalar {game.name}</h2>
+          <h2 style={{ margin: 0 }}>{game.missing && game.source !== 'steam' ? 'Restos de' : 'Desinstalar'} {game.name}</h2>
           {!apagando && <button className="icon-btn" onClick={() => { if (res) onDone(tirar); else onClose(); }}><X size={18} /></button>}
         </div>
 
@@ -108,9 +108,9 @@ export function DesinstalarModal({ game, onClose, onDone, onToast }: { game: Gam
                   try {
                     const r = await api().desinstalar(game.id, { ids: escolhidos.map((x) => x.id), tirarDaBiblioteca: tirar });
                     setRes(r);
-                    if (r.ok) onToast(`${game.name} desinstalado${r.liberados ? `: ${tamanhoTxt(r.liberados)} liberados` : ''}`);
+                    if (r.ok) onToast(`${game.name}: ${game.missing ? "restos apagados" : "desinstalado"}${r.liberados ? `: ${tamanhoTxt(r.liberados)} liberados` : ''}`);
                   } finally { setApagando(false); }
-                }}><Trash2 size={15} />{apagando ? 'Apagando…' : 'Desinstalar'}</button>
+                }}><Trash2 size={15} />{apagando ? 'Apagando…' : game.missing && game.source !== 'steam' ? 'Apagar restos' : 'Desinstalar'}</button>
               </div>
             </div>
           </>

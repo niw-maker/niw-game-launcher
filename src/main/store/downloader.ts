@@ -189,6 +189,9 @@ export class Downloader extends EventEmitter {
   }
 
   /** Escolhe o melhor link do item; links que o launcher não baixa sozinho voltam como "externo". */
+  /** Pasta onde os downloads ficam. */
+  pasta(): string { return this.dir(); }
+
   async add(title: string, source: string, uris: string[]): Promise<{ id?: number; external?: Extract<ResolvedUri, { kind: 'externo' }> }> {
     const sorted = [...uris].sort((a, b) => uriRank(a) - uriRank(b));
     let firstExternal: Extract<ResolvedUri, { kind: 'externo' }> | null = null;

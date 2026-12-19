@@ -84,7 +84,7 @@ export function StorePage({ onToast, onGoDownloads }: { onToast: (t: string) => 
   };
 
   const download = async (o: StoreOption, via: 'direto' | 'realdebrid' | 'torbox' = 'direto') => {
-    const r = await api().storeDownload({ title: o.title, source: o.source, uris: o.uris }, via);
+    const r = await api().storeDownload({ title: o.title, source: o.source, uris: o.uris, sizeBytes: o.sizeBytes }, via);
     onToast(r.message ?? (r.ok ? 'Ok' : 'Falhou'));
     if (r.ok && !r.external) { setPicked(null); onGoDownloads?.(); }
   };

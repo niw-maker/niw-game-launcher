@@ -136,3 +136,26 @@ describe('desinstalação sem restos', () => {
     expect(abertos).toEqual(['steam://uninstall/1686940']);
   });
 });
+
+describe('restos de jogo já apagado (a pasta não existe mais)', () => {
+  it('acha configurações, entrada em Programas instalados e atalho; saves continuam mantidos', async () => {
+    const apagado = join(repacks, 'Jogo Apagado');
+    arq(join(amb.appData, 'JogoApagado', 'settings.ini'));
+    arq(join(amb.localAppData, 'JogoApagado', 'Saves', 'slot.sav'));
+    arq(join(amb.desktop, 'Jogo Apagado.lnk'));
+    const c: Contexto = {
+      ...ctx,
+      alvoAtalho: (l) => (l === join(amb.desktop, 'Jogo Apagado.lnk') ? join(apagado, 'JogoApagado.exe') : null),
+      entradasDesinstalacao: async () => [{ chave: 'HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\JogoApagado', nome: 'Jogo Apagado', local: apagado, desinstalador: '', icone: '' }],
+      chaveExiste: async () => false,
+    };
+    const itens = await procurarRestos({ nome: 'Jogo Apagado', fonte: 'pasta', pasta: apagado, exe: join(apagado, 'JogoApagado.exe'), steamAppId: null, saves: [], savesRegistro: [] }, c);
+    const por = (t: string) => itens.filter((x) => x.tipo === t);
+    expect(existsSync(apagado)).toBe(false);
+    expect(por('pasta-jogo')).toEqual([]);
+    expect(por('dados').map((x) => x.caminho)).toEqual([join(amb.appData, 'JogoApagado')]);
+    expect(por('save').map((x) => [x.caminho, !!x.mantido])).toEqual([[join(amb.localAppData, 'JogoApagado'), true]]);
+    expect(por('registro')).toHaveLength(1);
+    expect(por('atalho').map((x) => x.caminho)).toEqual([join(amb.desktop, 'Jogo Apagado.lnk')]);
+  });
+});
