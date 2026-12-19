@@ -57,9 +57,14 @@ export interface DailyPlaytime {
 }
 
 export interface MetadataCandidate {
+  /** ID na fonte: appid da Steam ou id da IGDB */
   appId: number;
   name: string;
   image: string | null;
+  /** de onde vem: Steam (padrão) ou IGDB (jogos de qualquer plataforma: console, ports, emulador) */
+  fonte?: 'steam' | 'igdb';
+  plataformas?: string | null;
+  ano?: number | null;
 }
 
 export interface SaveVersion {
@@ -357,7 +362,7 @@ export interface Api {
   sessions(id: number): Promise<Session[]>;
   daily(id: number, days: number): Promise<DailyPlaytime[]>;
   searchMetadata(term: string): Promise<MetadataCandidate[]>;
-  applyMetadata(id: number, appId: number): Promise<Game | null>;
+  applyMetadata(id: number, appId: number, fonte?: 'steam' | 'igdb'): Promise<Game | null>;
   refreshMissingMetadata(): Promise<number>;
   getSettings(): Promise<Settings>;
   setSettings(patch: Partial<Settings>): Promise<Settings>;

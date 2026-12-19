@@ -1,4 +1,5 @@
 // Biblioteca: escaneia as pastas vigiadas, sincroniza com a Steam, aplica dados importados e busca metadados.
+import type { Igdb } from '../metadata/igdb';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { EventEmitter } from 'node:events';
@@ -210,6 +211,29 @@ export class LibraryService extends EventEmitter {
     return true;
   }
 
+  /** Segunda fonte de metadados (IGDB): jogos que não estão na Steam (console, ports, emulador). */
+  private igdb: Igdb | null = null;
+  setIgdb(i: Igdb | null) { this.igdb = i; }
+
+  /** Aplica metadados da IGDB a um jogo. */
+  async applyMetadataIgdb(gameId: number, igdbId: number): Promise<boolean> {
+    const d = await this.igdb?.detalhes(igdbId);
+    const raw = this.db.rawGame(gameId);
+    if (!d || !raw) return false;
+    const cover = d.coverUrl ? await downloadImage(d.coverUrl, this.imagesDir, `${gameId}-cover.jpg`) : null;
+    const hero = d.heroUrl ? await downloadImage(d.heroUrl, this.imagesDir, `${gameId}-hero.jpg`) : null;
+    this.db.patchRaw(gameId, {
+      metadata_tried: 1,
+      description: d.description,
+      genres: d.genres,
+      developer: d.developer,
+      release_date: d.releaseDate,
+      cover: cover ?? (raw.cover as string | null),
+      hero: hero ?? (raw.hero as string | null),
+    });
+    return true;
+  }
+
   /** Busca metadados dos jogos que ainda não tentaram (um por vez, sem martelar a Steam). */
   async fetchMissingMetadata(): Promise<number> {
     if (this.metadataRunning) return 0;
@@ -223,7 +247,12 @@ export class LibraryService extends EventEmitter {
           let appId = r.metadata_appid != null ? Number(r.metadata_appid) : r.steam_appid != null ? Number(r.steam_appid) : null;
           if (!appId) appId = (await findBestMatch(String(r.name)))?.appId ?? null;
           if (appId && await this.applyMetadata(id, appId)) done++;
-          else this.db.patchRaw(id, { metadata_tried: 1 });
+          else {
+            // não está na Steam: tenta a IGDB (console, ports, emulador)
+            const g = this.igdb ? await this.igdb.achaJogo(String(r.name), null) : null;
+            if (g && await this.applyMetadataIgdb(id, g.id)) done++;
+            else this.db.patchRaw(id, { metadata_tried: 1 });
+          }
         } catch (e) {
           console.error('[metadados]', r.name, e);
           // erro de rede: tenta de novo numa próxima vez

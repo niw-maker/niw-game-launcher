@@ -23,7 +23,7 @@ import { setExeWrapper } from './launch';
 import { appKey, TagService } from './tags';
 import { AccountGames } from './steam/accountGames';
 import { checkForUpdate, corrigeAtalhos, createShortcuts, downloadAndInstall, portableExe } from './updater';
-import type { DesinstalarOpcoes, DesinstalarResultado, RestoItem, SaveAlerta, UpdateInfo } from '@shared/types';
+import type { DesinstalarOpcoes, DesinstalarResultado, MetadataCandidate, RestoItem, SaveAlerta, UpdateInfo } from '@shared/types';
 import type { GameRow } from './db';
 import { credenciaisEmbutidas, Igdb } from './metadata/igdb';
 import { readLibraryFolders } from './steam/steamLibrary';
@@ -375,9 +375,17 @@ function registerIpc() {
   });
   ipcMain.handle('games:sessions', (_e, id: number) => db.sessions(id));
   ipcMain.handle('games:daily', (_e, id: number, days: number) => db.daily(id, days));
-  ipcMain.handle('meta:search', (_e, term: string) => searchSteamStore(term));
-  ipcMain.handle('meta:apply', async (_e, id: number, appId: number) => {
-    await library.applyMetadata(id, appId);
+  // Steam primeiro; depois a IGDB (jogos de qualquer plataforma: console, ports, emulador)
+  ipcMain.handle('meta:search', async (_e, term: string): Promise<MetadataCandidate[]> => {
+    const [steam, ig] = await Promise.all([
+      searchSteamStore(term).catch(() => [] as MetadataCandidate[]),
+      igdb ? igdb.buscarCandidatos(term).catch(() => []) : Promise.resolve([]),
+    ]);
+    return [...steam.map((r) => ({ ...r, fonte: 'steam' as const })), ...ig.map((g) => ({ appId: g.id, name: g.name, image: g.image, fonte: 'igdb' as const, plataformas: g.plataformas, ano: g.ano }))];
+  });
+  ipcMain.handle('meta:apply', async (_e, id: number, appId: number, fonte: 'steam' | 'igdb' = 'steam') => {
+    if (fonte === 'igdb') await library.applyMetadataIgdb(id, appId);
+    else await library.applyMetadata(id, appId);
     return withRunning(db.getGame(id));
   });
   ipcMain.handle('meta:refresh', () => library.fetchMissingMetadata());
@@ -496,6 +504,7 @@ app.whenReady().then(async () => {
     return net.fetch(pathToFileURL(p).toString());
   });
   registerIpc();
+  library.setIgdb(igdb);
   savesApi = setupSaves(db, DATA, () => [library.steamPath(), accounts.own.dir].filter((x): x is string => !!x), () => win, app.isPackaged ? join(process.resourcesPath, 'bin') : join(app.getAppPath(), 'resources', 'bin'));
   storeApi = setupStore(db, () => win, (type, message) => send({ type, message }), (p) => {
     const w = db.getSetting<string[]>('watchedFolders', []);
@@ -674,7 +683,8 @@ async function runSnapshots(dir: string) {
     if (kind === 'jogo') { await js(`[...document.querySelectorAll('.card')].find(c => c.title.includes(${JSON.stringify(arg)}))?.click()`); }
     if (kind === 'config') { await js(`[...document.querySelectorAll('.sidebar button')].find(b => b.textContent.includes('Configura'))?.click()`); }
     if (kind === 'botao') { await js(`(() => { const bs = [...document.querySelectorAll('button')]; (bs.find(b => b.textContent.trim() === ${JSON.stringify(arg)}) ?? bs.find(b => b.textContent.includes(${JSON.stringify(arg)})))?.click(); })()`); }
-    if (kind === 'digitar') { await js(`(() => { const i = document.querySelector('input.search'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, ${JSON.stringify('${arg}')}); i.dispatchEvent(new Event('input', { bubbles: true })); })()`.replace('${arg}', arg)); }
+    // digita no campo com o cursor (ex.: janela "Corrigir capa e dados") ou na busca da biblioteca
+    if (kind === 'digitar') { await js(`(() => { const a = document.activeElement; const i = a && a.tagName === 'INPUT' ? a : document.querySelector('input.search'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, ${JSON.stringify('${arg}')}); i.dispatchEvent(new Event('input', { bubbles: true })); })()`.replace('${arg}', arg)); }
     if (kind === 'abrir') { await js(`document.querySelector('.store-head')?.click()`); }
     if (kind === 'esperar') { await wait(Number(arg) || 0); }
     if (kind === 'rolar') { await js(`document.querySelector('.content').scrollTop = ${Number(arg) || 0}`); }

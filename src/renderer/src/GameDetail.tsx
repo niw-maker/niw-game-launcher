@@ -191,11 +191,13 @@ function MetadataDialog({ game, onClose, onApplied }: { game: Game; onClose: () 
         <div className="meta-results">
           {busy && <div className="muted">Buscando…</div>}
           {results.map((r) => (
-            <button key={r.appId} className="meta-item" onClick={async () => { setBusy(true); await api().applyMetadata(game.id, r.appId); onApplied(); }}>
-              {r.image && <img src={r.image} alt="" />}<span>{r.name}</span>
+            <button key={`${r.fonte ?? 'steam'}-${r.appId}`} className="meta-item" onClick={async () => { setBusy(true); await api().applyMetadata(game.id, r.appId, r.fonte); onApplied(); }}>
+              {r.image && <img src={r.image} alt="" />}
+              <span className="meta-texto"><span>{r.name}{r.ano ? ` (${r.ano})` : ''}</span>
+                <span className="muted small">{r.fonte === 'igdb' ? `IGDB${r.plataformas ? ` · ${r.plataformas}` : ''}` : 'Steam'}</span></span>
             </button>
           ))}
-          {!busy && !results.length && <div className="muted">Nada encontrado na loja da Steam.</div>}
+          {!busy && !results.length && <div className="muted">Nada encontrado na Steam nem na IGDB.</div>}
         </div>
       </div>
     </div>

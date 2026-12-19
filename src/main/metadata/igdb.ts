@@ -17,6 +17,28 @@ export function credenciaisEmbutidas(): { id: string; segredo: string } | null {
 
 export interface CacheIgdb { get<T>(k: string, padrao: T): T; set(k: string, v: unknown): void }
 
+const ROMANOS = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII', 'XIII', 'XIV', 'XV', 'XVI', 'XVII', 'XVIII', 'XIX', 'XX'];
+
+/** Jeitos de escrever o nome que os bancos de jogos usam: "GTA" → "Grand Theft Auto", "6" ↔ "VI". */
+export function variantesDoNome(nome: string): string[] {
+  // ports e jogos de emulador costumam vir com essas palavras no nome da pasta
+  const semPort = (n: string) => n.replace(/\b(pc|fan|unofficial|native)?\s*port(ed)?\b|\b(recomp(iled)?|decomp(ilation)?|unofficial|emulated|emulator|emulador)\b/gi, ' ').replace(/\s+/g, ' ').trim();
+  const base = [nome, cleanGameName(nome), semPort(cleanGameName(nome))].map((n) => n.replace(/\bGTA\b/gi, 'Grand Theft Auto').replace(/"/g, '').trim());
+  const out = new Set(base);
+  for (const n of base) {
+    out.add(n.replace(/\b([2-9]|1\d|20)\b/g, (m) => ROMANOS[Number(m)] ?? m));
+    out.add(n.replace(/\b(XX|XI{0,3}|XIV|XV|XVI{0,3}|XIX|IX|VI{0,3}|IV|I{2,3})\b/g, (m) => String(ROMANOS.indexOf(m)) || m));
+  }
+  return [...out].filter(Boolean);
+}
+
+export interface DetalhesIgdb {
+  igdbId: number; name: string; description: string | null; genres: string | null; developer: string | null;
+  releaseDate: string | null; coverUrl: string | null; heroUrl: string | null; plataformas: string | null;
+}
+
+const img = (id: string | undefined, tam: string) => (id ? `https://images.igdb.com/igdb/image/upload/${tam}/${id}.jpg` : null);
+
 /** Tipos da IGDB que são o jogo em si (fora: DLC, pacote, mod, episódio, temporada, atualização). */
 const TIPOS_JOGO = [0, 4, 8, 9, 10, 11];
 const DIA = 86400_000;
@@ -60,7 +82,7 @@ export class Igdb {
         if (g[0]) return g[0];
       }
     }
-    const buscas = [...new Set([nome, cleanGameName(nome)].map((n) => n.replace(/\bGTA\b/gi, 'Grand Theft Auto').replace(/"/g, '')))];
+    const buscas = variantesDoNome(nome);
     let melhor: any = null, melhorNota = 0;
     for (const q of buscas) {
       const achados = await this.consulta('games', `search "${q}"; ${campos} where game_type = (${TIPOS_JOGO.join(',')}); limit 10;`);
@@ -72,6 +94,39 @@ export class Igdb {
       }
     }
     return melhor;
+  }
+
+  /** Candidatos para "Corrigir capa e dados": jogos de qualquer plataforma (console, ports, emulador). */
+  async buscarCandidatos(termo: string): Promise<{ id: number; name: string; image: string | null; plataformas: string | null; ano: number | null }[]> {
+    const vistos = new Map<number, any>();
+    for (const q of variantesDoNome(termo).slice(0, 5)) {
+      const r = await this.consulta('games', `search "${q}"; fields id, name, cover.image_id, platforms.abbreviation, first_release_date, total_rating_count; where game_type = (${TIPOS_JOGO.join(',')}); limit 10;`);
+      for (const g of r) if (!vistos.has(g.id)) vistos.set(g.id, g);
+    }
+    return [...vistos.values()]
+      .sort((a, b) => Math.max(...variantesDoNome(termo).map((q) => nameSimilarity(q, b.name))) - Math.max(...variantesDoNome(termo).map((q) => nameSimilarity(q, a.name))) || (b.total_rating_count ?? 0) - (a.total_rating_count ?? 0))
+      .slice(0, 10)
+      .map((g) => ({
+        id: g.id, name: g.name, image: img(g.cover?.image_id, 't_cover_small'),
+        plataformas: (g.platforms ?? []).map((p: any) => p.abbreviation).filter(Boolean).slice(0, 5).join(', ') || null,
+        ano: g.first_release_date ? new Date(g.first_release_date * 1000).getFullYear() : null,
+      }));
+  }
+
+  /** Capa, arte de fundo, descrição, gêneros, desenvolvedora e data de um jogo da IGDB. */
+  async detalhes(igdbId: number): Promise<DetalhesIgdb | null> {
+    const [g] = await this.consulta('games', `fields name, summary, genres.name, involved_companies.company.name, involved_companies.developer, first_release_date, cover.image_id, artworks.image_id, screenshots.image_id, platforms.abbreviation; where id = ${igdbId};`);
+    if (!g) return null;
+    const dev = (g.involved_companies ?? []).filter((c: any) => c.developer).map((c: any) => c.company?.name).filter(Boolean);
+    return {
+      igdbId, name: g.name, description: g.summary ?? null,
+      genres: (g.genres ?? []).map((x: any) => x.name).join(', ') || null,
+      developer: dev.join(', ') || null,
+      releaseDate: g.first_release_date ? new Date(g.first_release_date * 1000).toLocaleDateString('pt-BR') : null,
+      coverUrl: img(g.cover?.image_id, 't_cover_big_2x'),
+      heroUrl: img(g.artworks?.[0]?.image_id ?? g.screenshots?.[0]?.image_id, 't_1080p'),
+      plataformas: (g.platforms ?? []).map((p: any) => p.abbreviation).filter(Boolean).join(', ') || null,
+    };
   }
 
   /** Tempo para zerar, com cache (14 dias quando acha; 7 quando não tem). */

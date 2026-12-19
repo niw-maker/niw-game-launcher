@@ -452,3 +452,4 @@ button.primary { box-shadow: 0 4px 18px var(--glow); }
 .ttb-grade .destaque b { color: var(--accent2); }
 .ttb .bar-fill.ok { background: #4ade80; }
 .ttb button.link { align-self: flex-start; display: inline-flex; gap: 6px; align-items: center; }
+.meta-texto { display: flex; flex-direction: column; gap: 2px; } .meta-item img { max-height: 90px; object-fit: cover; }
