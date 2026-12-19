@@ -576,6 +576,29 @@ __declspec(dllexport) DWORD WINAPI NiwInputInfo(int *pads, int *reais) {
     return 1;
 }
 
+// Jogo que já estava aberto (aberto pela Steam ou por fora do launcher): o niwinput-iniciar --anexar põe a DLL
+// no processo e chama esta função numa thread do jogo, com as opções "NOME=valor|NOME=valor". Só o overlay
+// entra (o controle fica com quem abriu o jogo).
+static volatile LONG g_anexado;
+static int g_jaIniciado; // a DLL entrou pelo launcher na abertura do jogo (com as opções)
+__declspec(dllexport) DWORD WINAPI NiwInputAnexar(LPVOID p) {
+    if (!g_injetado || InterlockedExchange(&g_anexado, 1)) return 0;
+    if (g_jaIniciado) return 0; // já entrou pelo launcher na abertura
+    WCHAR cfg[2048]; lstrcpynW(cfg, p ? (const WCHAR *)p : L"", 2048);
+    for (WCHAR *ctx = NULL, *t = wcstok_s(cfg, L"|", &ctx); t; t = wcstok_s(NULL, L"|", &ctx)) {
+        WCHAR *ig = wcschr(t, L'=');
+        if (ig) { *ig = 0; SetEnvironmentVariableW(t, ig + 1); }
+    }
+    SetEnvironmentVariableW(L"NIWINPUT_CONTROLE", L"0");
+    if (!GetEnvironmentVariableW(L"NIWINPUT_LOG", g_log, MAX_PATH)) return 0;
+    opt_log = envInt(L"NIWINPUT_LOG_LIGADO", 1);
+    opt_controle = 0;
+    ligaGanchos();
+    ligaOverlay();
+    logf_("Niw Input %s entrou em %s (%s bits, jogo já aberto; só o overlay, FPS=%d)", NIW_VERSAO, g_exe, sizeof(void *) == 8 ? "64" : "32", opt_fps);
+    return 1;
+}
+
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD motivo, LPVOID res) {
     (void)res;
     if (motivo == DLL_PROCESS_ATTACH) {
@@ -592,12 +615,16 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD motivo, LPVOID res) {
         WCHAR eu[MAX_PATH]; GetModuleFileNameW(inst, eu, MAX_PATH);
         WCHAR *nb = wcsrchr(eu, L'\\');
         g_injetado = _wcsnicmp(nb ? nb + 1 : eu, L"niwinput", 8) == 0;
-        if (g_injetado) {
+        if (g_injetado && !GetEnvironmentVariableW(L"NIWINPUT_LOG", NULL, 0)) {
+            // posta num jogo que já estava aberto (jogos da Steam): espera o NiwInputAnexar com as opções
+            opt_log = 0;
+        } else if (g_injetado) {
             opt_log = envInt(L"NIWINPUT_LOG_LIGADO", 1);
             opt_esconderPs = envInt(L"NIWINPUT_ESCONDER_PS", 1);
             opt_bloquearWgi = envInt(L"NIWINPUT_BLOQUEAR_WGI", 1);
             opt_depurar = envInt(L"NIWINPUT_DEPURAR", 0);
             opt_semOverlay = envInt(L"NIWINPUT_SEM_OVERLAY", 0);
+            g_jaIniciado = 1;
             opt_controle = envInt(L"NIWINPUT_CONTROLE", 1);
             if (opt_controle) siLiga();
             ligaGanchos();

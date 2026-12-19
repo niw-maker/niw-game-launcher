@@ -12,6 +12,8 @@ export class PlaytimeTracker extends EventEmitter {
   private matcher: GameMatcher | null = null;
   /** Jogos abertos pelo launcher nesta sessão (para marcar a origem). */
   readonly launchedByUs = new Set<number>();
+  /** Processos de cada jogo rodando na última foto (o overlay usa para entrar em jogos abertos por fora). */
+  processos = new Map<number, RunningProcess[]>();
 
   constructor(private db: Db, private extraRoots: () => string[]) { super(); }
 
@@ -27,7 +29,8 @@ export class PlaytimeTracker extends EventEmitter {
   /** Processa uma foto dos processos. `now` é injetável para os testes. */
   tick(processes: RunningProcess[], now = Date.now()) {
     if (!this.matcher) this.rebuildIndex();
-    const running = this.matcher!.match(processes);
+    this.processos = this.matcher!.matchProcessos(processes);
+    const running = new Set(this.processos.keys());
     for (const id of running) {
       const sid = this.open.get(id);
       if (sid === undefined) {

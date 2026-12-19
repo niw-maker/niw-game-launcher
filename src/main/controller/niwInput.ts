@@ -33,6 +33,9 @@ export class NiwInput {
   overlay(): OverlayConfig { return { fps: false, pos: 0, ...this.db.getSetting<Partial<OverlayConfig>>('overlay', {}) }; }
   setOverlay(v: Partial<OverlayConfig>) { this.db.setSetting('overlay', { ...this.overlay(), ...v }); }
 
+  /** Escolha própria do jogo (null = segue o padrão). */
+  modo(id: number): NiwInputModo | null { return this.modos()[id] ?? null; }
+
   private modos(): Record<string, NiwInputModo> { return this.db.getSetting<Record<string, NiwInputModo>>('niwInputJogos', {}); }
 
   setModo(id: number, modo: NiwInputModo | 'padrao') {

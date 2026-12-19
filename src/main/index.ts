@@ -19,6 +19,7 @@ import { initLog, write as logWrite } from './log';
 import { addDefenderExclusions, isCovered, readDefenderExclusions } from './defender';
 import { buildIssueUrl, type FeedbackInput } from './feedback';
 import { NiwInput } from './controller/niwInput';
+import { AnexadorOverlay } from './controller/anexar';
 import { setExeWrapper } from './launch';
 import { appKey, TagService } from './tags';
 import { AccountGames } from './steam/accountGames';
@@ -62,8 +63,10 @@ const tags = new TagService(db);
 const accountGames = new AccountGames(db, () => [library.steamPath(), accounts.own.dir].filter((x): x is string => !!x));
 let savesApi: ReturnType<typeof setupSaves> | null = null;
 let storeApi: ReturnType<typeof setupStore> | null = null;
+let anexador: AnexadorOverlay | null = null; // overlay em jogos abertos por fora (Steam…)
 const watcher = new ProcessWatcher(join(SCRIPTS, 'process-watch.ps1'), (procs) => {
   tracker.tick(procs);
+  void anexador?.tick(tracker.processos);
   accounts.onSnapshot(procs);
 });
 
@@ -408,6 +411,7 @@ function registerIpc() {
   // Niw Input (controle próprio, sem Steam)
   const niwInput = new NiwInput(db, app.isPackaged ? join(process.resourcesPath, 'niwinput') : join(app.getAppPath(), 'resources', 'niwinput'), join(DATA, 'logs', 'niwinput'));
   setExeWrapper((r, exe, args, cwd) => niwInput.wrap(r, exe, args, cwd));
+  anexador = new AnexadorOverlay(db, niwInput, app.isPackaged ? join(process.resourcesPath, 'niwinput') : join(app.getAppPath(), 'resources', 'niwinput'), join(DATA, 'logs', 'niwinput'));
   ipcMain.handle('niwinput:status', (_e, id: number) => { const r = db.rawGame(id); return r ? niwInput.status(r) : null; });
   ipcMain.handle('niwinput:setModo', (_e, id: number, modo) => { niwInput.setModo(id, modo); const r = db.rawGame(id); return r ? niwInput.status(r) : null; });
   ipcMain.handle('niwinput:padrao', () => niwInput.padrao());

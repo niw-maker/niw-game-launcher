@@ -53,19 +53,23 @@ export class GameMatcher {
   }
 
   /** Retorna os ids dos jogos rodando. */
-  match(processes: RunningProcess[]): Set<number> {
-    const running = new Set<number>();
+  match(processes: RunningProcess[]): Set<number> { return new Set(this.matchProcessos(processes).keys()); }
+
+  /** Processos de cada jogo rodando. */
+  matchProcessos(processes: RunningProcess[]): Map<number, RunningProcess[]> {
+    const running = new Map<number, RunningProcess[]>();
+    const add = (id: number, p: RunningProcess) => running.set(id, [...(running.get(id) ?? []), p]);
     for (const p of processes) {
       if (p.path) {
         const lp = p.path.toLowerCase();
         const hit = this.entries.find((e) => e.dir && lp.startsWith(e.dir));
-        if (hit) { running.add(hit.id); continue; }
+        if (hit) { add(hit.id, p); continue; }
       }
       // sem caminho (processo elevado) ou fora da pasta: compara o nome do exe,
       // mas só quando o nome identifica um único jogo
       if (!p.path) {
         const ids = this.byExe.get(p.name.toLowerCase());
-        if (ids && ids.length === 1) running.add(ids[0]);
+        if (ids && ids.length === 1) add(ids[0], p);
       }
     }
     return running;

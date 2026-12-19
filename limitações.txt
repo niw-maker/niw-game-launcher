@@ -2,6 +2,24 @@ LIMITAÇÕES DO NIW GAME LAUNCHER (o que ainda não funciona ou tem ressalva)
 Atualizado pelo Claude a cada rodada. Mais recente em cima.
 
 ============================================================
+v0.18.0 — Contador de FPS também em jogos da Steam e abertos por fora (19/12/2026)
+============================================================
+- Borderless (sem borda) funciona: para o jogo é uma janela comum, mesmo caminho testado.
+- Jogos abertos pela Steam, por atalho ou pelo Hydra recebem o contador alguns segundos (até ~5 s) depois
+  de abrir: o launcher entra no jogo já aberto, como o RivaTuner. Precisa do launcher aberto (bandeja serve)
+  e da opção "Mostrar o FPS ao abrir os jogos" ligada.
+- Ficam de fora de propósito: jogos da Steam com VAC (Counter-Strike 2, Dota 2, etc.), jogos com anti-cheat
+  na pasta e jogos com o Niw Input "desligado". Se a loja da Steam não responder, o launcher espera e tenta
+  de novo (não entra sem saber).
+- Nesses jogos abertos por fora NÃO funciona:
+  * DirectX 9 (o jogo cria a tela antes de o launcher entrar);
+  * Vulkan (a camada só entra quando o launcher abre o jogo; em NVIDIA às vezes funciona porque a placa
+    mostra o Vulkan com DirectX 12 por baixo).
+  DirectX 10/11/12 e OpenGL funcionam (testado num jogo de teste aberto sozinho).
+- Jogo rodando como administrador e launcher sem administrador: o Windows não deixa entrar; sem contador.
+- Só jogos que estão na biblioteca do launcher (é pela biblioteca que ele reconhece o jogo).
+
+============================================================
 v0.17.0 — Contador de FPS também em Vulkan (19/12/2026)
 ============================================================
 - Vulkan funciona por uma "camada" oficial do Vulkan que o launcher liga só no jogo que ele abre (por

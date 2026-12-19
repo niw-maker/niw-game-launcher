@@ -19,7 +19,7 @@ if ($vkSdk -and (Test-Path "$vkSdk\Bin\glslangValidator.exe")) {
 foreach ($arq in 'x64', 'x86') {
   $saida = Join-Path $raiz "resources\niwinput\$arq"
   New-Item -ItemType Directory -Force $saida, "$obj\$arq" | Out-Null
-  $cmd = "`"$vcvars`" $arq >nul && cd /d `"$obj\$arq`" && cl /nologo /O2 /W3 /MT /LD /utf-8 /DNDEBUG `"$aqui\niwinput.c`" /Fe:`"$saida\niwinput.dll`" /link /DEF:`"$aqui\niwinput.def`" hid.lib setupapi.lib user32.lib kernel32.lib gdi32.lib dxguid.lib opengl32.lib delayimp.lib /DELAYLOAD:opengl32.dll && cl /nologo /O2 /MT /utf-8 /DUNICODE /D_UNICODE `"$aqui\iniciar.c`" /Fe:`"$saida\niwinput-iniciar.exe`""
+  $cmd = "`"$vcvars`" $arq >nul && cd /d `"$obj\$arq`" && cl /nologo /O2 /W3 /MT /LD /utf-8 /DNDEBUG `"$aqui\niwinput.c`" /Fe:`"$saida\niwinput.dll`" /link /DEF:`"$aqui\niwinput.def`" hid.lib setupapi.lib user32.lib kernel32.lib gdi32.lib dxguid.lib opengl32.lib delayimp.lib /DELAYLOAD:opengl32.dll && cl /nologo /O2 /MT /utf-8 /DUNICODE /D_UNICODE `"$aqui\iniciar.c`" /Fe:`"$saida\niwinput-iniciar.exe`" /link psapi.lib"
   if ($vkSdk) { $cmd += " && cl /nologo /O2 /W3 /MT /LD /utf-8 /DNDEBUG /I`"$vkSdk\Include`" `"$aqui\niwvk.c`" /Fe:`"$saida\niwvk.dll`" /link /DEF:`"$aqui\niwvk.def`" user32.lib gdi32.lib" }
   if ($arq -eq 'x64') { $cmd += " && cl /nologo /O2 /MT /utf-8 `"$aqui\teste.c`" /Fe:`"$raiz\resources\niwinput\niwinput-teste.exe`"" }
   cmd /c $cmd
