@@ -171,7 +171,7 @@ function registerIpc() {
   ipcMain.handle('games:get', (_e, id: number) => withRunning(db.getGame(id)));
   ipcMain.handle('games:update', (_e, id: number, patch: Partial<Game>) => {
     const cols: Record<string, string | number | null> = {};
-    if (patch.name !== undefined) cols.name = patch.name;
+    if (patch.name !== undefined) { cols.name = patch.name; if (patch.name !== db.rawGame(id)?.name) cols.name_manual = 1; }
     if (patch.exePath !== undefined) cols.exe_path = patch.exePath;
     if (patch.args !== undefined) cols.args = patch.args;
     if (patch.workDir !== undefined) cols.work_dir = patch.workDir;
@@ -384,8 +384,9 @@ function registerIpc() {
     return [...steam.map((r) => ({ ...r, fonte: 'steam' as const })), ...ig.map((g) => ({ appId: g.id, name: g.name, image: g.image, fonte: 'igdb' as const, plataformas: g.plataformas, ano: g.ano }))];
   });
   ipcMain.handle('meta:apply', async (_e, id: number, appId: number, fonte: 'steam' | 'igdb' = 'steam') => {
-    if (fonte === 'igdb') await library.applyMetadataIgdb(id, appId);
-    else await library.applyMetadata(id, appId);
+    // escolhido pelo usuário: troca também o nome pelo oficial
+    if (fonte === 'igdb') await library.applyMetadataIgdb(id, appId, true);
+    else await library.applyMetadata(id, appId, true);
     return withRunning(db.getGame(id));
   });
   ipcMain.handle('meta:refresh', () => library.fetchMissingMetadata());

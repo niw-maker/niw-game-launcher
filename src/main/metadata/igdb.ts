@@ -131,7 +131,7 @@ export class Igdb {
 
   /** Tempo para zerar, com cache (14 dias quando acha; 7 quando não tem). */
   async tempoParaZerar(nome: string, steamAppId: number | null): Promise<TempoZerar | null> {
-    const k = `ttb:${steamAppId ?? nome.toLowerCase()}`;
+    const k = `ttb2:${steamAppId ?? nome.toLowerCase()}`; // ttb2: com o filtro de tempos impossíveis
     const c = this.cache.get<{ quando: number; dados: TempoZerar | null } | null>(k, null);
     if (c && Date.now() - c.quando < (c.dados ? 14 : 7) * DIA) return c.dados;
     const g = await this.achaJogo(nome, steamAppId);
@@ -141,11 +141,13 @@ export class Igdb {
       const t = await this.consulta('game_time_to_beats', `fields game_id, hastily, normally, completely, count; where game_id = (${ids.join(',')});`);
       // a edição (Deluxe, Ultimate…) sem tempo usa o do jogo principal
       const tt = t.find((x) => x.game_id === g.id) ?? t.find((x) => x.game_id === g.version_parent);
-      const h = (s?: number) => (s && s > 0 ? s : null);
-      dados = {
-        igdbId: g.id, nome: g.name, url: g.url ?? null,
-        correndo: h(tt?.hastily), normal: h(tt?.normally), completo: h(tt?.completely), jogadores: tt?.count ?? 0,
-      };
+      // usuários mandam tempos de brincadeira (ex.: GTA VI com "normal" de 3.678 h): descarta o impossível
+      const h = (s?: number) => (s && s > 0 && s <= 300 * 3600 ? s : null);
+      let [correndo, normal, completo] = [h(tt?.hastily), h(tt?.normally), h(tt?.completely)];
+      if (completo && correndo && correndo > completo) correndo = null;
+      if (completo && normal && normal > completo * 1.5) normal = null;
+      if (normal && correndo && correndo > normal * 1.5) correndo = null;
+      dados = { igdbId: g.id, nome: g.name, url: g.url ?? null, correndo, normal, completo, jogadores: tt?.count ?? 0 };
       if (!dados.correndo && !dados.normal && !dados.completo) dados = { ...dados, jogadores: 0 };
     }
     this.cache.set(k, { quando: Date.now(), dados });

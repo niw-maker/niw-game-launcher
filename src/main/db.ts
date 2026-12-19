@@ -93,6 +93,8 @@ const MIGRATIONS: string[] = [
      SELECT COALESCE((SELECT json_extract(value, '$') FROM settings WHERE key = 'mainSteamAccount'), 'principal'), appid, name, 'playnite', updated FROM steam_owned;`,
   // nome dos jogos marcados na loja (para a "Minha lista")
   `CREATE TABLE app_names (appid INTEGER PRIMARY KEY, name TEXT NOT NULL);`,
+  // nome editado à mão pelo usuário: os metadados automáticos não trocam
+  `ALTER TABLE games ADD COLUMN name_manual INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 /** Tags fixas guardadas em item_tags para jogos da loja (que ainda não estão na biblioteca). */

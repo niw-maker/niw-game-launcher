@@ -187,8 +187,18 @@ export class LibraryService extends EventEmitter {
 
   stopWatching() { void this.fsWatcher?.close(); this.fsWatcher = null; }
 
+  /**
+   * Nome oficial no lugar do nome da pasta/exe: sempre quando o usuário escolhe em "Corrigir capa e dados" (manual);
+   * na busca automática, só se ele não editou o nome à mão.
+   */
+  private nomeOficial(raw: Record<string, unknown>, nome: string | null | undefined, manual: boolean): Record<string, string | number> {
+    const limpo = (nome ?? '').replace(/[™®©]/g, '').replace(/\s+/g, ' ').trim();
+    if (!limpo || (!manual && raw.name_manual)) return {};
+    return { name: limpo, name_manual: 0 };
+  }
+
   /** Aplica metadados da Steam a um jogo. */
-  async applyMetadata(gameId: number, appId: number): Promise<boolean> {
+  async applyMetadata(gameId: number, appId: number, manual = false): Promise<boolean> {
     const d = await getSteamDetails(appId);
     if (!d) return false;
     const raw = this.db.rawGame(gameId);
@@ -197,6 +207,7 @@ export class LibraryService extends EventEmitter {
       ?? (d.headerUrl ? await downloadImage(d.headerUrl, this.imagesDir, `${gameId}-cover.jpg`) : null) : null;
     const hero = d.heroUrl ? await downloadImage(d.heroUrl, this.imagesDir, `${gameId}-hero.jpg`) : null;
     this.db.patchRaw(gameId, {
+      ...this.nomeOficial(raw, d.name, manual),
       metadata_appid: appId,
       metadata_tried: 1,
       description: d.description,
@@ -216,13 +227,14 @@ export class LibraryService extends EventEmitter {
   setIgdb(i: Igdb | null) { this.igdb = i; }
 
   /** Aplica metadados da IGDB a um jogo. */
-  async applyMetadataIgdb(gameId: number, igdbId: number): Promise<boolean> {
+  async applyMetadataIgdb(gameId: number, igdbId: number, manual = false): Promise<boolean> {
     const d = await this.igdb?.detalhes(igdbId);
     const raw = this.db.rawGame(gameId);
     if (!d || !raw) return false;
     const cover = d.coverUrl ? await downloadImage(d.coverUrl, this.imagesDir, `${gameId}-cover.jpg`) : null;
     const hero = d.heroUrl ? await downloadImage(d.heroUrl, this.imagesDir, `${gameId}-hero.jpg`) : null;
     this.db.patchRaw(gameId, {
+      ...this.nomeOficial(raw, d.name, manual),
       metadata_tried: 1,
       description: d.description,
       genres: d.genres,
