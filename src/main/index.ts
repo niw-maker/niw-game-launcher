@@ -20,6 +20,7 @@ import { addDefenderExclusions, isCovered, readDefenderExclusions } from './defe
 import { buildIssueUrl, type FeedbackInput } from './feedback';
 import { NiwInput } from './controller/niwInput';
 import { AnexadorOverlay } from './controller/anexar';
+import { CamadaVulkan } from './controller/camadaVulkan';
 import { setExeWrapper } from './launch';
 import { appKey, TagService } from './tags';
 import { AccountGames } from './steam/accountGames';
@@ -412,11 +413,15 @@ function registerIpc() {
   const niwInput = new NiwInput(db, app.isPackaged ? join(process.resourcesPath, 'niwinput') : join(app.getAppPath(), 'resources', 'niwinput'), join(DATA, 'logs', 'niwinput'));
   setExeWrapper((r, exe, args, cwd) => niwInput.wrap(r, exe, args, cwd));
   anexador = new AnexadorOverlay(db, niwInput, app.isPackaged ? join(process.resourcesPath, 'niwinput') : join(app.getAppPath(), 'resources', 'niwinput'), join(DATA, 'logs', 'niwinput'));
+  // Vulkan em jogos abertos pela Steam: a camada registrada no Windows, só nos jogos permitidos
+  const camadaVk = new CamadaVulkan(db, niwInput, anexador, app.isPackaged ? join(process.resourcesPath, 'niwinput') : join(app.getAppPath(), 'resources', 'niwinput'), join(DATA, 'logs', 'niwinput'));
+  setTimeout(() => void camadaVk.atualizar(), 20_000);
+  setInterval(() => void camadaVk.atualizar(), 30 * 60_000);
   ipcMain.handle('niwinput:status', (_e, id: number) => { const r = db.rawGame(id); return r ? niwInput.status(r) : null; });
   ipcMain.handle('niwinput:setModo', (_e, id: number, modo) => { niwInput.setModo(id, modo); const r = db.rawGame(id); return r ? niwInput.status(r) : null; });
   ipcMain.handle('niwinput:padrao', () => niwInput.padrao());
   ipcMain.handle('niwinput:semOverlay', (_e, v?: boolean) => { if (typeof v === 'boolean') niwInput.setSemOverlay(v); return niwInput.semOverlay(); });
-  ipcMain.handle('overlay:config', (_e, v) => { if (v) niwInput.setOverlay(v); return niwInput.overlay(); });
+  ipcMain.handle('overlay:config', (_e, v) => { if (v) { niwInput.setOverlay(v); void camadaVk.atualizar(); } return niwInput.overlay(); });
   ipcMain.handle('niwinput:setPadrao', (_e, v) => { niwInput.setPadrao(v); return niwInput.padrao(); });
   ipcMain.handle('niwinput:teste', (_e, acao: 'iniciar' | 'parar' | 'vibrar') => {
     try {

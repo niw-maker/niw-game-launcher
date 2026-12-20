@@ -593,6 +593,7 @@ __declspec(dllexport) DWORD WINAPI NiwInputAnexar(LPVOID p) {
     if (!GetEnvironmentVariableW(L"NIWINPUT_LOG", g_log, MAX_PATH)) return 0;
     opt_log = envInt(L"NIWINPUT_LOG_LIGADO", 1);
     opt_controle = 0;
+    g_tarde = 1;
     ligaGanchos();
     ligaOverlay();
     logf_("Niw Input %s entrou em %s (%s bits, jogo já aberto; só o overlay, FPS=%d)", NIW_VERSAO, g_exe, sizeof(void *) == 8 ? "64" : "32", opt_fps);

@@ -2,6 +2,25 @@ LIMITAÇÕES DO NIW GAME LAUNCHER (o que ainda não funciona ou tem ressalva)
 Atualizado pelo Claude a cada rodada. Mais recente em cima.
 
 ============================================================
+v0.19.0 — DirectX 9 e Vulkan também em jogos da Steam (19/12/2026)
+============================================================
+- DirectX 9 com o jogo já aberto: o launcher procura o dispositivo do jogo na memória dele (logo ao
+  entrar, de novo depois de 15 s e de 30 s). Se o jogo recriar a tela depois disso (raro: troca de
+  resolução muito depois), o contador pode sumir até reabrir o jogo.
+- Vulkan em jogos abertos pela Steam: com o contador ligado, o launcher REGISTRA a camada do Vulkan no
+  Windows do seu usuário (HKCU\Software\Khronos\Vulkan\ImplicitLayers), como o RivaTuner, o OBS e a Steam
+  fazem. A DLL da camada é carregada em todo programa Vulkan, mas só liga nos jogos da lista do launcher
+  (biblioteca, sem VAC, sem anti-cheat); nos outros (inclusive jogos com VAC) ela só repassa as chamadas.
+  Desligando o contador, o registro é apagado. Desinstalar o launcher sem desligar antes deixa o registro
+  (inofensivo: aponta para um arquivo que some).
+- A lista de jogos permitidos é atualizada ao abrir o launcher (depois de ~20 s), a cada 30 min e ao mudar
+  a opção. Jogo novo na biblioteca só entra no Vulkan pela Steam depois dessa atualização.
+- Jogos da Steam cujo VAC a loja ainda não respondeu ficam fora da lista até a próxima atualização.
+- A pasta fixa da camada é %LOCALAPPDATA%\NiwGameLauncher\vulkan (a versão portátil roda de pasta temporária).
+- Lembrete: o launcher precisa estar na v0.18.0 ou mais nova para jogos da Steam (o teste no Scam With
+  Your Friends foi feito com a v0.17.0 aberta, que não tinha isso).
+
+============================================================
 v0.18.0 — Contador de FPS também em jogos da Steam e abertos por fora (19/12/2026)
 ============================================================
 - Borderless (sem borda) funciona: para o jogo é uma janela comum, mesmo caminho testado.

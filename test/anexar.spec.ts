@@ -65,20 +65,20 @@ describe('overlay em jogos abertos por fora (Steam, atalho)', () => {
   });
 
   const teste = process.env.NIWGL_TESTE_OVERLAY;
-  it.skipIf(!teste || !existsSync(teste))('entra de verdade num jogo que abriu sozinho e desenha o contador', async () => {
-    const dir = join(TMP, 'real');
+  for (const [q, api] of [['11', 'Direct3D 11'], ['9', 'Direct3D 9']]) it.skipIf(!teste || !existsSync(teste))(`entra de verdade num jogo que abriu sozinho e desenha o contador (${api})`, async () => {
+    const dir = join(TMP, `real${q}`);
     mkdirSync(dir, { recursive: true });
     const exe = join(dir, 'teste_overlay.exe');
     copyFileSync(teste!, exe);
     const db = fakeDb({ 9: { id: 9, name: 'Teste', source: 'pasta', install_dir: dir } });
     const niw = new NiwInput(db, RES, join(TMP, 'logs'));
     niw.setOverlay({ fps: true, pos: 0 });
-    const p = spawn(exe, ['11', '5'], { stdio: 'ignore' });
+    const p = spawn(exe, [q, '6'], { stdio: 'ignore' });
     await new Promise((ok) => setTimeout(ok, 1500));
     await new AnexadorOverlay(db, niw, RES, join(TMP, 'logs')).tick(new Map([[9, [{ pid: p.pid!, name: 'teste_overlay', path: exe }]]]));
     await new Promise((ok) => p.once('exit', ok));
-    const log = readFileSync(join(TMP, 'logs', '9.log'), 'utf8');
+    const log = readFileSync(join(TMP, 'logs', '9.log'), 'utf8'); rmSync(join(TMP, 'logs', '9.log'));
     expect(log).toContain('jogo já aberto');
-    expect(log).toContain('desenhando no Direct3D 11');
+    expect(log).toContain(`desenhando no ${api}`);
   }, 30_000);
 });

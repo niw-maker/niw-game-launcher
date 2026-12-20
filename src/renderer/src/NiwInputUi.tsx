@@ -163,7 +163,7 @@ export function OverlayConfigUi() {
         ou esconde o contador. Funciona em janela, sem borda (borderless) e tela cheia, em DirectX 9, 10, 11, 12, OpenGL e Vulkan.
         Vale para os jogos da biblioteca abertos pelo launcher e também pela Steam ou por atalho: com o launcher aberto (pode estar na
         bandeja), ele entra no jogo alguns segundos depois que o jogo abre, como o RivaTuner. Por segurança ficam de fora jogos com
-        anti-cheat (Easy Anti-Cheat, BattlEye…) e jogos da Steam com VAC (ex.: Counter-Strike 2), onde uma DLL de fora pode dar banimento.
+        anti-cheat (Easy Anti-Cheat, BattlEye…) e jogos da Steam com VAC (ex.: Counter-Strike 2), onde uma DLL de fora pode dar banimento. Para jogos Vulkan abertos pela Steam, o launcher registra a camada do Vulkan no Windows (como o RivaTuner e o OBS); desligar o contador tira o registro.
       </p>
       <label className="check">
         <input type="checkbox" checked={c.fps} onChange={(e) => void muda({ fps: e.target.checked })} />

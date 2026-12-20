@@ -404,10 +404,12 @@ static int preparaD3D12(void) {
 // espera o jogo carregar a parte gráfica e prepara as trocas (fora do DllMain); o OpenGL vai pelas importações
 static DWORD WINAPI vigiaGraficos(LPVOID p) {
     (void)p;
-    int f11 = 0, f12 = 0, ok11 = 0, ok12 = 0;
-    for (int i = 0; i < 1200 && !(ok11 && ok12); i++) { // até 5 minutos
+    int f11 = 0, f12 = 0, ok11 = 0, ok12 = 0, busca9 = g_tarde ? 3 : 0;
+    for (int i = 0; i < 1200 && !(ok11 && ok12 && !busca9); i++) { // até 5 minutos
         if (!ok11 && f11 < 3 && GetModuleHandleW(L"dxgi.dll")) { ok11 = preparaD3D11(); if (!ok11) f11++; }
         if (!ok12 && f12 < 3 && GetModuleHandleW(L"d3d12.dll")) { ok12 = preparaD3D12(); if (!ok12) f12++; }
+        // jogo já aberto em DirectX 9: procura o dispositivo dele agora e mais duas vezes (o jogo pode recriar a tela)
+        if (busca9 && i % 60 == 0 && GetModuleHandleW(L"d3d9.dll")) { procuraDispositivos9(); busca9--; }
         Sleep(250);
     }
     return 0;

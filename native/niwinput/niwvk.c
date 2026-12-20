@@ -488,7 +488,51 @@ static VKAPI_ATTR void VKAPI_CALL n_DestroyInstance(VkInstance inst, const VkAll
     destroi(inst, al);
 }
 
+// Ligada ou só de passagem? Aberto pelo launcher (NIWINPUT_FPS no ambiente): ligada. Registrada no Windows
+// (jogos da Steam): só se o jogo estiver na lista jogos.txt que o launcher escreve ao lado da pasta da DLL
+// ("fps=1", "pos=N", "log=<pasta>", "jogo=<id>|<pasta do jogo>"). Fora da lista a camada só repassa tudo.
+static volatile LONG g_ativo = -1;
+
+static void decideAtivo(void) {
+    if (g_ativo >= 0) return;
+    if (GetEnvironmentVariableW(L"NIWINPUT_FPS", NULL, 0)) { InterlockedExchange(&g_ativo, 1); return; }
+    WCHAR lista[MAX_PATH], exe[MAX_PATH];
+    HMODULE eu = NULL;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)decideAtivo, &eu);
+    GetModuleFileNameW(eu, lista, MAX_PATH);
+    for (int i = 0; i < 2; i++) { WCHAR *b = wcsrchr(lista, L'\\'); if (b) *b = 0; } // .../vulkan/x64/niwvk.dll -> .../vulkan
+    wcscat_s(lista, MAX_PATH, L"\\jogos.txt");
+    GetModuleFileNameW(NULL, exe, MAX_PATH);
+    CharLowerW(exe);
+    int ativo = 0, fps = 0, pos = 0; WCHAR logDir[MAX_PATH] = L"", id[32] = L"";
+    FILE *f = NULL;
+    if (_wfopen_s(&f, lista, L"rt, ccs=UTF-8") == 0 && f) {
+        WCHAR l[1024];
+        while (fgetws(l, 1024, f)) {
+            size_t n = wcslen(l); while (n && (l[n - 1] == L'\n' || l[n - 1] == L'\r')) l[--n] = 0;
+            if (!wcsncmp(l, L"fps=", 4)) fps = _wtoi(l + 4);
+            else if (!wcsncmp(l, L"pos=", 4)) pos = _wtoi(l + 4) & 3;
+            else if (!wcsncmp(l, L"log=", 4)) lstrcpynW(logDir, l + 4, MAX_PATH);
+            else if (!wcsncmp(l, L"jogo=", 5) && !ativo) {
+                WCHAR *barra = wcschr(l + 5, L'|');
+                if (!barra) continue;
+                *barra = 0;
+                WCHAR *pasta = barra + 1; CharLowerW(pasta);
+                size_t np = wcslen(pasta);
+                if (np > 3 && !wcsncmp(exe, pasta, np) && (exe[np] == L'\\' || pasta[np - 1] == L'\\')) { ativo = 1; lstrcpynW(id, l + 5, 32); }
+            }
+        }
+        fclose(f);
+    }
+    if (ativo && fps) {
+        opt_fps = 1; opt_fpsPos = pos; g_fpsVisivel = 1;
+        if (logDir[0] && id[0]) swprintf_s(g_log, MAX_PATH, L"%s\\%s.log", logDir, id);
+    }
+    InterlockedExchange(&g_ativo, ativo && fps);
+}
+
 static VKAPI_ATTR VkResult VKAPI_CALL n_CreateInstance(const VkInstanceCreateInfo *ci, const VkAllocationCallbacks *al, VkInstance *inst) {
+    decideAtivo();
     VkLayerInstanceCreateInfo *li = (VkLayerInstanceCreateInfo *)ci->pNext;
     while (li && !(li->sType == VK_STRUCTURE_TYPE_LOADER_INSTANCE_CREATE_INFO && li->function == VK_LAYER_LINK_INFO)) li = (VkLayerInstanceCreateInfo *)li->pNext;
     if (!li) return VK_ERROR_INITIALIZATION_FAILED;
@@ -509,7 +553,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL n_CreateInstance(const VkInstanceCreateInf
     }
     LeaveCriticalSection(&g_cs);
     static LONG uma;
-    if (InterlockedExchange(&uma, 1) == 0) logf_("overlay: camada Vulkan do Niw Input ativa (FPS=%d)", (int)g_fpsVisivel);
+    if (g_ativo == 1 && InterlockedExchange(&uma, 1) == 0) logf_("overlay: camada Vulkan do Niw Input ativa (FPS=%d)", (int)g_fpsVisivel);
     return VK_SUCCESS;
 }
 
@@ -523,7 +567,7 @@ static PFN_vkVoidFunction nossa(const char *n) {
 
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice dev, const char *n) {
     if (!strcmp(n, "vkGetDeviceProcAddr")) return (PFN_vkVoidFunction)vkGetDeviceProcAddr;
-    PFN_vkVoidFunction f = nossa(n);
+    PFN_vkVoidFunction f = g_ativo == 1 ? nossa(n) : NULL;
     Disp *d0 = dev ? dispDe(CHAVE(dev)) : NULL;
     if (f && strcmp(n, "vkCreateDevice") && !(d0 && !strcmp(n, "vkGetDeviceQueue2") && !d0->GetDeviceQueue2)) return f;
     Disp *d = dev ? dispDe(CHAVE(dev)) : NULL;
@@ -537,7 +581,8 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance inst, 
     if (!strcmp(n, "vkCreateInstance")) return (PFN_vkVoidFunction)n_CreateInstance;
     if (!strcmp(n, "vkDestroyInstance")) return (PFN_vkVoidFunction)n_DestroyInstance;
     PFN_vkVoidFunction f = nossa(n);
-    if (f) return f;
+    // só de passagem: do dispositivo só o vkCreateDevice (para achar a próxima camada)
+    if (f && (g_ativo == 1 || !strcmp(n, "vkCreateDevice"))) return f;
     Inst *in = inst ? instDe(CHAVE(inst)) : NULL;
     return in ? in->gipa(inst, n) : NULL;
 }

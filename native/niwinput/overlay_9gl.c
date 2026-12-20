@@ -154,6 +154,43 @@ static IDirect3D9 *WINAPI n_Direct3DCreate9(UINT sdk) {
     return d;
 }
 
+// Jogo que já estava aberto: o dispositivo dele já existe e a vtable dele é uma cópia (na memória do jogo)
+// da mesma tabela da d3d9.dll. Cria um dispositivo de teste, pega as funções que todas as cópias têm iguais
+// (QueryInterface, AddRef, Release e Present) e procura outras cópias na memória do jogo para trocar o Present.
+static int procuraDispositivos9(void) {
+    HMODULE m = GetModuleHandleW(L"d3d9.dll");
+    PDirect3DCreate9 cria = m ? (PDirect3DCreate9)GetProcAddress(m, "Direct3DCreate9") : NULL;
+    IDirect3D9 *d = cria ? cria(D3D_SDK_VERSION) : NULL;
+    if (!d) return 0;
+    HWND w = janelaFalsa();
+    D3DPRESENT_PARAMETERS pp; memset(&pp, 0, sizeof pp);
+    pp.Windowed = TRUE; pp.SwapEffect = D3DSWAPEFFECT_DISCARD; pp.BackBufferFormat = D3DFMT_UNKNOWN; pp.hDeviceWindow = w;
+    IDirect3DDevice9 *teste = NULL;
+    if (FAILED(IDirect3D9_CreateDevice(d, D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, w, D3DCREATE_SOFTWARE_VERTEXPROCESSING | D3DCREATE_DISABLE_DRIVER_MANAGEMENT, &pp, &teste))) {
+        SOLTA(d); DestroyWindow(w); return 0;
+    }
+    void **vtTeste = *(void ***)teste;
+    void *qi = vtTeste[0], *ar = vtTeste[1], *rl = vtTeste[2], *pr = vtTeste[17];
+    int achados = 0;
+    MEMORY_BASIC_INFORMATION mbi;
+    for (BYTE *a = NULL; VirtualQuery(a, &mbi, sizeof mbi); a = (BYTE *)mbi.BaseAddress + mbi.RegionSize) {
+        if (mbi.State != MEM_COMMIT || mbi.Type != MEM_PRIVATE || mbi.Protect != PAGE_READWRITE) continue;
+        __try {
+            void **p = (void **)mbi.BaseAddress, **fim = (void **)((BYTE *)mbi.BaseAddress + mbi.RegionSize) - 18;
+            for (; p < fim; p++) {
+                if (p[0] != qi || p[1] != ar || p[2] != rl || p == vtTeste) continue;
+                if (p[17] != pr && p[17] != (void *)n_Present9) continue;
+                if (instala9(p)) achados++;
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) { /* região mudou durante a busca */ }
+        if ((BYTE *)mbi.BaseAddress + mbi.RegionSize < (BYTE *)mbi.BaseAddress) break;
+    }
+    SOLTA(teste); SOLTA(d);
+    DestroyWindow(w);
+    if (achados) logf_("overlay: dispositivo Direct3D 9 do jogo encontrado (jogo já aberto)");
+    return achados;
+}
+
 // ---------------------------------------------------------------- OpenGL
 typedef BOOL(WINAPI *PSwapBuffers)(HDC);
 static PSwapBuffers o_SwapBuffers, o_wglSwapBuffers;
