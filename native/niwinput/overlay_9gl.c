@@ -51,7 +51,7 @@ static void desenha9(IDirect3DDevice9 *dev) {
     D3DSURFACE_DESC sd; IDirect3DSurface9_GetDesc(bb, &sd);
     IDirect3DDevice9_SetRenderTarget(dev, 0, bb);
     float W = (float)sd.Width, H = (float)sd.Height;
-    montaContador(W, H);
+    montaOverlay(W, H);
     static Vertice9 v[MAX_VERT];
     for (int i = 0; i < g_nv; i++) {
         Vertice *o = &g_v[i];
@@ -118,7 +118,7 @@ static HRESULT STDMETHODCALLTYPE n_Present9(IDirect3DDevice9 *dev, const RECT *a
     int fora = !TlsGetValue(g_tlsDentro);
     if (fora) {
         contaQuadro(); confereAtalho();
-        if (g_fpsVisivel && g_falhas < 3) {
+        if (overlayVisivel() && g_falhas < 3) {
             __try { desenha9(dev); }
             __except (EXCEPTION_EXECUTE_HANDLER) { g_falhas = 99; logf_("overlay: erro ao desenhar no Direct3D 9 (0x%08lX); overlay desligado neste jogo", GetExceptionCode()); }
         }
@@ -284,7 +284,7 @@ static void desenhaGL(HDC dc) {
     glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glEnable(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D, g_glTex);
     glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
-    montaContador((float)W, (float)H);
+    montaOverlay((float)W, (float)H);
     glBegin(GL_TRIANGLES);
     for (int i = 0; i < g_nv; i++) { Vertice *v = &g_v[i]; glColor4f(v->r, v->g, v->b, v->a); glTexCoord2f(v->u, v->v); glVertex2f(v->x, v->y); }
     glEnd();
@@ -310,7 +310,7 @@ static void desenhaGL(HDC dc) {
 static void antesDoQuadroGL(HDC dc) {
     if (TlsGetValue(g_tlsDentro)) return; // SwapBuffers chama wglSwapBuffers por dentro: conta uma vez
     contaQuadro(); confereAtalho();
-    if (!g_fpsVisivel || g_falhas >= 3) return;
+    if (!overlayVisivel() || g_falhas >= 3) return;
     __try { desenhaGL(dc); }
     __except (EXCEPTION_EXECUTE_HANDLER) { g_falhas = 99; logf_("overlay: erro ao desenhar no OpenGL (0x%08lX); overlay desligado neste jogo", GetExceptionCode()); }
 }

@@ -94,7 +94,8 @@ export class AnexadorOverlay {
         if (!existsSync(iniciar)) continue;
         mkdirSync(this.logDir, { recursive: true });
         const ov = this.niw.overlay();
-        const cfg = [`NIWINPUT_LOG=${join(this.logDir, `${id}.log`)}`, 'NIWINPUT_FPS=1', `NIWINPUT_FPS_POS=${ov.pos}`].join('|');
+        const info = Object.entries(this.niw.infoMenu(r)).map(([k, v]) => `${k}=${v}`);
+        const cfg = [`NIWINPUT_LOG=${join(this.logDir, `${id}.log`)}`, 'NIWINPUT_FPS=1', `NIWINPUT_FPS_POS=${ov.pos}`, ...info].join('|');
         const out = await this.rodar(iniciar, ['--anexar', String(p.pid), cfg]).catch((e) => `erro=${e?.message ?? e}`);
         if (/erro=/.test(out)) this.log(`${id}:erro`, `${r.name}: ${out.match(/erro=(.*)/)?.[1]}`);
       }

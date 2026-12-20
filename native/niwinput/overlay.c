@@ -147,7 +147,7 @@ static void desenhaEm(ID3D11Texture2D *tex) {
     ID3D11RenderTargetView *rtv = NULL;
     if (FAILED(ID3D11Device_CreateRenderTargetView(g_d.dev, (ID3D11Resource *)tex, &rd, &rtv))) { g_falhas++; return; }
     float W = (float)td.Width, H = (float)td.Height;
-    montaContador(W, H);
+    montaOverlay(W, H);
     D3D11_MAPPED_SUBRESOURCE m;
     if (SUCCEEDED(ID3D11DeviceContext_Map(g_d.ctx, (ID3D11Resource *)g_d.vb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
         memcpy(m.pData, g_v, sizeof(Vertice) * g_nv);
@@ -271,7 +271,7 @@ static ID3D12CommandQueue *filaDoJogo(ID3D12Device *d12) {
 static void antesDoQuadro(IDXGISwapChain *sc) {
     contaQuadro();
     confereAtalho();
-    if (!g_fpsVisivel || g_falhas >= 3) return;
+    if (!overlayVisivel() || g_falhas >= 3) return;
     // jogo Vulkan que a NVIDIA apresenta por uma troca de quadros DXGI: quem desenha é a camada Vulkan (niwvk.dll)
     typedef DWORD(WINAPI *PUltimo)(void);
     static PUltimo ultimoVk;
@@ -423,6 +423,7 @@ static void ligaOverlay(void) {
     if (!GetEnvironmentVariableW(L"NIWINPUT_OVERLAY_FOTO", g_foto, MAX_PATH)) g_foto[0] = 0;
     if (!opt_overlay) return;
     g_fpsVisivel = opt_fps;
+    leInfoJogo();
     g_tlsDentro = TlsAlloc();
     ligaImportacoesGraficas();
     HANDLE t = CreateThread(NULL, 0, vigiaGraficos, NULL, 0, NULL);

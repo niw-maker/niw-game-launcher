@@ -64,7 +64,7 @@ export class CamadaVulkan {
       const pasta = r.install_dir ? String(r.install_dir) : null;
       if (!pasta || r.missing || isTooBroad(pasta) || !existsSync(pasta)) continue;
       const porque = await this.anexador.motivo(r, join(pasta, 'jogo.exe'));
-      if (!porque) linhas.push(`jogo=${r.id}|${pasta}`);
+      if (!porque) { const i = this.niw.infoMenu(r); linhas.push(`jogo=${r.id}|${pasta}|${i.NIWINPUT_MINUTOS}|${i.NIWINPUT_JOGO}`); }
     }
     mkdirSync(this.logDir, { recursive: true });
     writeFileSync(join(this.destino, 'jogos.txt'), linhas.join('\r\n') + '\r\n', 'utf8');

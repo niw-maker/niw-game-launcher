@@ -306,7 +306,7 @@ static VkSemaphore desenhaVk(Troca *t, VkQueue q, uint32_t idx, uint32_t nEspera
     if (idx >= t->n) return VK_NULL_HANDLE;
     d->WaitForFences(d->dev, 1, &t->cerca[idx], VK_TRUE, 1000000000ull);
     d->ResetFences(d->dev, 1, &t->cerca[idx]);
-    montaContador((float)t->ext.width, (float)t->ext.height);
+    montaOverlay((float)t->ext.width, (float)t->ext.height);
     memcpy(t->vbMap[idx], g_v, sizeof(Vertice) * g_nv);
     VkCommandBuffer cb = t->cb[idx];
     d->ResetCommandBuffer(cb, 0);
@@ -344,7 +344,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL n_QueuePresentKHR(VkQueue q, const VkPrese
     Disp *d = dispDe(CHAVE(q));
     if (!d) return VK_ERROR_DEVICE_LOST;
     contaQuadro(); confereAtalho();
-    if (!g_fpsVisivel || d->falhou) return d->QueuePresentKHR(q, pi);
+    if (!overlayVisivel() || d->falhou) return d->QueuePresentKHR(q, pi);
     EnterCriticalSection(&g_cs);
     VkSemaphore prontos[16]; uint32_t np = 0;
     uint32_t fam = UINT32_MAX;
@@ -523,9 +523,18 @@ static void decideAtivo(void) {
                 WCHAR *barra = wcschr(l + 5, L'|');
                 if (!barra) continue;
                 *barra = 0;
-                WCHAR *pasta = barra + 1; CharLowerW(pasta);
+                WCHAR *pasta = barra + 1, *minutos = NULL, *nome = NULL;
+                // jogo=id|pasta|minutos|nome (os dois últimos para o menu)
+                WCHAR *b2 = wcschr(pasta, L'|');
+                if (b2) { *b2 = 0; minutos = b2 + 1; WCHAR *b3 = wcschr(minutos, L'|'); if (b3) { *b3 = 0; nome = b3 + 1; } }
+                CharLowerW(pasta);
                 size_t np = wcslen(pasta);
-                if (np > 3 && !wcsncmp(exe, pasta, np) && (exe[np] == L'\\' || pasta[np - 1] == L'\\')) { ativo = 1; lstrcpynW(id, l + 5, 32); }
+                if (np > 3 && !wcsncmp(exe, pasta, np) && (exe[np] == L'\\' || pasta[np - 1] == L'\\')) {
+                    ativo = 1; lstrcpynW(id, l + 5, 32);
+                    g_idJogo = _wtoi(id);
+                    if (minutos) g_minutosAntes = _wtoi(minutos);
+                    if (nome) WideCharToMultiByte(1252, 0, nome, -1, g_nomeJogo, sizeof g_nomeJogo, "?", NULL);
+                }
             }
         }
         fclose(f);
@@ -613,6 +622,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD motivo, LPVOID res) {
         opt_fpsPos = envInt(L"NIWINPUT_FPS_POS", 0) & 3;
         g_fpsVisivel = opt_fps;
         if (!GetEnvironmentVariableW(L"NIWINPUT_OVERLAY_FOTO", g_foto, MAX_PATH)) g_foto[0] = 0;
+        leInfoJogo();
     }
     return TRUE;
 }

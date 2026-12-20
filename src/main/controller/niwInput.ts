@@ -33,6 +33,12 @@ export class NiwInput {
   overlay(): OverlayConfig { return { fps: false, pos: 0, ...this.db.getSetting<Partial<OverlayConfig>>('overlay', {}) }; }
   setOverlay(v: Partial<OverlayConfig>) { this.db.setSetting('overlay', { ...this.overlay(), ...v }); }
 
+  /** Nome, número e minutos jogados antes desta sessão, para o menu do overlay (Shift+F1). */
+  infoMenu(r: GameRow): { NIWINPUT_JOGO: string; NIWINPUT_ID: string; NIWINPUT_MINUTOS: string } {
+    const seg = (this.db as any).getGame?.(Number(r.id))?.playtimeSeconds ?? 0;
+    return { NIWINPUT_JOGO: String(r.name).replace(/[|\r\n]/g, ' '), NIWINPUT_ID: String(r.id), NIWINPUT_MINUTOS: String(Math.floor(seg / 60)) };
+  }
+
   /** Escolha própria do jogo (null = segue o padrão). */
   modo(id: number): NiwInputModo | null { return this.modos()[id] ?? null; }
 
@@ -81,7 +87,7 @@ export class NiwInput {
     return {
       file: iniciar,
       args: ['--dir', cwd, '--', exe, ...args],
-      env: { ...process.env, NIWINPUT_LOG: log, NIWINPUT_SEM_OVERLAY: this.semOverlay() ? '1' : '0', NIWINPUT_SIAPI: siapi, NIWINPUT_CONTROLE: controle ? '1' : '0', NIWINPUT_FPS: ov.fps ? '1' : '0', NIWINPUT_FPS_POS: String(ov.pos),
+      env: { ...process.env, NIWINPUT_LOG: log, NIWINPUT_SEM_OVERLAY: this.semOverlay() ? '1' : '0', NIWINPUT_SIAPI: siapi, ...this.infoMenu(r), NIWINPUT_CONTROLE: controle ? '1' : '0', NIWINPUT_FPS: ov.fps ? '1' : '0', NIWINPUT_FPS_POS: String(ov.pos),
         // jogos Vulkan: a camada do overlay (niwvk.json) entra só neste jogo, pela variável; nada vai para o registro
         VK_ADD_IMPLICIT_LAYER_PATH: [join(this.resDir, pe.arch), process.env.VK_ADD_IMPLICIT_LAYER_PATH].filter(Boolean).join(';') },
     };

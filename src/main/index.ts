@@ -21,6 +21,7 @@ import { buildIssueUrl, type FeedbackInput } from './feedback';
 import { NiwInput } from './controller/niwInput';
 import { AnexadorOverlay } from './controller/anexar';
 import { CamadaVulkan } from './controller/camadaVulkan';
+import { iniciaCanoOverlay } from './overlayCano';
 import { setExeWrapper } from './launch';
 import { appKey, TagService } from './tags';
 import { AccountGames } from './steam/accountGames';
@@ -413,6 +414,17 @@ function registerIpc() {
   const niwInput = new NiwInput(db, app.isPackaged ? join(process.resourcesPath, 'niwinput') : join(app.getAppPath(), 'resources', 'niwinput'), join(DATA, 'logs', 'niwinput'));
   setExeWrapper((r, exe, args, cwd) => niwInput.wrap(r, exe, args, cwd));
   anexador = new AnexadorOverlay(db, niwInput, app.isPackaged ? join(process.resourcesPath, 'niwinput') : join(app.getAppPath(), 'resources', 'niwinput'), join(DATA, 'logs', 'niwinput'));
+  // menu do overlay dentro do jogo: backup do save pedido pelo Shift+F1
+  iniciaCanoOverlay(async (id) => {
+    const r = db.rawGame(id);
+    if (!r) return 'Jogo não encontrado na biblioteca';
+    if (!savesApi) return 'Os saves ainda não estão configurados no launcher';
+    const res = await savesApi.saves.backup(r, 'manual');
+    if (res.status === 'sem-save') return 'Save não encontrado: informe a pasta do save no launcher';
+    if (res.status === 'sem-mudanca') return 'O save não mudou desde o último backup';
+    void savesApi.saves.upload(r).catch(() => undefined);
+    return 'Backup feito! Enviando para o Drive e o servidor';
+  });
   // Vulkan em jogos abertos pela Steam: a camada registrada no Windows, só nos jogos permitidos
   const camadaVk = new CamadaVulkan(db, niwInput, anexador, app.isPackaged ? join(process.resourcesPath, 'niwinput') : join(app.getAppPath(), 'resources', 'niwinput'), join(DATA, 'logs', 'niwinput'));
   setTimeout(() => void camadaVk.atualizar(), 20_000);

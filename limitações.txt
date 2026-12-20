@@ -2,6 +2,20 @@ LIMITAÇÕES DO NIW GAME LAUNCHER (o que ainda não funciona ou tem ressalva)
 Atualizado pelo Claude a cada rodada. Mais recente em cima.
 
 ============================================================
+v0.20.0 — Menu do overlay dentro do jogo (Shift+F1) (19/12/2026)
+============================================================
+- O menu é só de TECLADO (1, 2, Esc). Não tem cursor nem clique com o mouse ainda.
+- Enquanto o menu está aberto, o launcher segura o teclado e o mouse que chegam pela janela do jogo.
+  Jogos que leem o teclado/controle por outros caminhos (DirectInput, XInput, leitura direta) ainda
+  recebem as teclas: apertar 1, 2 ou Esc pode também fazer algo no jogo nesses casos.
+- "Sessão" conta a partir de quando o launcher entrou no jogo (nos jogos da Steam, alguns segundos depois
+  de abrir). "Total" soma as horas do launcher até a abertura + a sessão.
+- Backup pelo menu: precisa do launcher aberto e do save do jogo encontrado/configurado no launcher.
+  O envio para o Drive e o servidor continua em segundo plano depois da mensagem "Backup feito!".
+- Os mesmos limites do contador valem para o menu (VAC, anti-cheat, administrador, etc.).
+- Testado nos jogos de teste (DirectX 9, 11, 12, OpenGL e Vulkan); falta testar em jogos reais.
+
+============================================================
 v0.19.1 — Correção: contador sumia no Scam With Your Friends (19/12/2026)
 ============================================================
 - Causa: jogos da Unity carregam o Vulkan só para consultar a placa; a camada Vulkan entrava junto e a DLL

@@ -31,7 +31,7 @@ describe('camada Vulkan registrada (jogos abertos pela Steam)', () => {
     expect(JSON.parse(readFileSync(join(TMP, 'vulkan', 'x86', 'niwvk.json'), 'utf8')).layer.library_arch).toBe('32');
     const lista = readFileSync(join(TMP, 'vulkan', 'jogos.txt'), 'utf8').split('\r\n');
     expect(lista).toContain('pos=3');
-    expect(lista.filter((l) => l.startsWith('jogo='))).toEqual([`jogo=1|${join(TMP, 'jogos', 'Livre')}`]);
+    expect(lista.filter((l) => l.startsWith('jogo='))).toEqual([`jogo=1|${join(TMP, 'jogos', 'Livre')}|0|Livre`]);
     expect(chamadas.filter((x) => x.startsWith('poe'))).toHaveLength(2);
     niw.setOverlay({ fps: false });
     await c.atualizar();
