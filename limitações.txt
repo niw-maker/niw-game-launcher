@@ -2,12 +2,27 @@ LIMITAÇÕES DO NIW GAME LAUNCHER (o que ainda não funciona ou tem ressalva)
 Atualizado pelo Claude a cada rodada. Mais recente em cima.
 
 ============================================================
+v0.21.0 — Menu do overlay com mouse, como o da Steam (20/12/2026)
+============================================================
+RESOLVIDO da v0.20.0: o menu agora tem cursor próprio e botões clicáveis (também setas/Enter e controle:
+direcional, A confirma, B fecha), e o jogo NÃO recebe nada com o menu aberto: mensagens da janela,
+GetAsyncKeyState/GetKeyState/GetKeyboardState, entrada crua (raw input), cursor, XInput e DirectInput.
+O que ainda tem ressalva (tentei e sobrou isto):
+- Controle lido pelo jogo direto como HID (alguns jogos leem o DualSense/DualShock sozinhos, sem XInput) e
+  Windows.Gaming.Input: os botões do controle ainda chegam ao jogo com o menu aberto. Teclado e mouse não.
+- Joystick antigo (DirectInput) fica com os eixos parados onde estavam ao abrir o menu (zerar jogaria o
+  analógico todo para um lado); os botões ficam soltos.
+- O menu abre só pelo teclado (Shift+F1): o botão Xbox/PS fica com a Steam, para não abrir os dois menus.
+- Jogo que lê a entrada por funções que ele mesmo procura de um jeito fora do comum (sem passar pelas
+  importações nem pelo GetProcAddress) pode escapar; não vi nenhum assim, mas não testei em jogo real ainda.
+- Camada Vulkan SEM a niwinput.dll no jogo (raro: jogo Vulkan fora da biblioteca): o menu funciona com mouse,
+  mas o bloqueio da entrada é só pela janela do jogo.
+- Testado nos jogos de teste (DirectX 9, 11, 12, OpenGL, Vulkan; 64 e 32 bits); falta testar em jogos reais.
+
+============================================================
 v0.20.0 — Menu do overlay dentro do jogo (Shift+F1) (19/12/2026)
 ============================================================
-- O menu é só de TECLADO (1, 2, Esc). Não tem cursor nem clique com o mouse ainda.
-- Enquanto o menu está aberto, o launcher segura o teclado e o mouse que chegam pela janela do jogo.
-  Jogos que leem o teclado/controle por outros caminhos (DirectInput, XInput, leitura direta) ainda
-  recebem as teclas: apertar 1, 2 ou Esc pode também fazer algo no jogo nesses casos.
+- (resolvido na v0.21.0) Era só de teclado e alguns jogos recebiam as teclas junto.
 - "Sessão" conta a partir de quando o launcher entrou no jogo (nos jogos da Steam, alguns segundos depois
   de abrir). "Total" soma as horas do launcher até a abertura + a sessão.
 - Backup pelo menu: precisa do launcher aberto e do save do jogo encontrado/configurado no launcher.

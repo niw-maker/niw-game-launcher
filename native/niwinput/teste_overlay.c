@@ -12,13 +12,24 @@
 #define VK_USE_PLATFORM_WIN32_KHR
 #include <vulkan/vulkan.h>
 #endif
+#define DIRECTINPUT_VERSION 0x0800
+#include <dinput.h>
+#include <xinput.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+// teclas e cliques que chegam à janela do "jogo" (com o menu do overlay aberto, só os de soltar)
+static volatile LONG g_aperta, g_solta;
+static LRESULT CALLBACK wndTeste(HWND w, UINT m, WPARAM wp, LPARAM lp) {
+    if (m == WM_KEYDOWN || m == WM_LBUTTONDOWN || m == WM_MOUSEMOVE || m == WM_CHAR) InterlockedIncrement(&g_aperta);
+    if (m == WM_KEYUP || m == WM_LBUTTONUP) InterlockedIncrement(&g_solta);
+    return DefWindowProcW(w, m, wp, lp);
+}
+
 static HWND janela(int foraDaTela) {
     WNDCLASSW wc; memset(&wc, 0, sizeof wc);
-    wc.lpfnWndProc = DefWindowProcW; wc.hInstance = GetModuleHandleW(NULL); wc.lpszClassName = L"TesteOverlay";
+    wc.lpfnWndProc = wndTeste; wc.hInstance = GetModuleHandleW(NULL); wc.lpszClassName = L"TesteOverlay";
     RegisterClassW(&wc);
     HWND w = CreateWindowExW(0, L"TesteOverlay", L"Teste do overlay", WS_OVERLAPPEDWINDOW, 0, 0, 1280, 720, NULL, NULL, wc.hInstance, NULL);
     // OpenGL minimizado não tem imagem para ler: abre fora da tela, sem tirar o foco de ninguém
@@ -28,6 +39,52 @@ static HWND janela(int foraDaTela) {
 }
 
 static void bombeia(void) { MSG m; while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); } }
+
+// NIWGL_TESTE_ENTRADA=1: com o menu do overlay aberto, confere se o jogo deixa de receber a entrada
+static void *g_dinput;
+static void preparaDInput(void) {
+    typedef HRESULT(WINAPI *PCria)(HINSTANCE, DWORD, REFIID, LPVOID *, LPUNKNOWN);
+    HMODULE m = LoadLibraryW(L"dinput8.dll");
+    PCria cria = m ? (PCria)GetProcAddress(m, "DirectInput8Create") : NULL;
+    IDirectInput8W *di = NULL;
+    if (cria && SUCCEEDED(cria(GetModuleHandleW(NULL), DIRECTINPUT_VERSION, &IID_IDirectInput8W, (void **)&di, NULL)))
+        di->lpVtbl->CreateDevice(di, &GUID_SysKeyboard, (IDirectInputDevice8W **)&g_dinput, NULL);
+}
+static const char *dono(void *f) {
+    static char nomes[8][MAX_PATH]; static int k; char *n = nomes[k++ & 7];
+    HMODULE m = NULL; n[0] = 0;
+    // função ligada sem dllimport: o endereço é um salto "jmp [IAT]" no próprio exe; segue o salto
+    if (f && ((BYTE *)f)[0] == 0xFF && ((BYTE *)f)[1] == 0x25) {
+#ifdef _WIN64
+        f = *(void **)((BYTE *)f + 6 + *(INT32 *)((BYTE *)f + 2));
+#else
+        f = **(void ***)((BYTE *)f + 2);
+#endif
+    }
+    if (f && GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)f, &m)) GetModuleFileNameA(m, n, MAX_PATH);
+    char *b = strrchr(n, '\\'); return b ? b + 1 : n;
+}
+static void confereEntrada(HWND w) {
+    struct { const char *n; void *f; } fs[] = {
+        { "GetAsyncKeyState", (void *)GetAsyncKeyState }, { "GetKeyState", (void *)GetKeyState }, { "GetKeyboardState", (void *)GetKeyboardState },
+        { "GetCursorPos", (void *)GetCursorPos }, { "SetCursorPos", (void *)SetCursorPos }, { "ClipCursor", (void *)ClipCursor }, { "SetCursor", (void *)SetCursor },
+        { "PeekMessageW", (void *)PeekMessageW }, { "GetRawInputData", (void *)GetRawInputData }, { "GetRawInputBuffer", (void *)GetRawInputBuffer },
+        { "XInputGetState", (void *)XInputGetState },
+    };
+    for (int i = 0; i < (int)(sizeof fs / sizeof fs[0]); i++) printf("importa %s=%s\n", fs[i].n, dono(fs[i].f));
+    printf("procura GetAsyncKeyState=%s\n", dono((void *)GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetAsyncKeyState")));
+    if (g_dinput) printf("dinput GetDeviceState=%s GetDeviceData=%s\n", dono((*(void ***)g_dinput)[9]), dono((*(void ***)g_dinput)[10]));
+    // mensagens: apertar não chega, soltar chega
+    g_aperta = g_solta = 0;
+    PostMessageW(w, WM_KEYDOWN, 'W', 0x00110001); PostMessageW(w, WM_CHAR, 'w', 0x00110001); PostMessageW(w, WM_KEYUP, 'W', 0xC0110001);
+    PostMessageW(w, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(10, 10)); PostMessageW(w, WM_LBUTTONUP, 0, MAKELPARAM(10, 10));
+    MSG m; while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); }
+    printf("mensagens aperta=%ld solta=%ld\n", g_aperta, g_solta);
+    // o cursor do jogo continua escondido mesmo se o jogo trocar
+    SetCursor(LoadCursorW(NULL, (LPCWSTR)IDC_ARROW));
+    printf("cursor escondido=%d\n", GetCursor() == NULL);
+    fflush(stdout);
+}
 
 static int d3d11(HWND w, DWORD ate) {
     DXGI_SWAP_CHAIN_DESC sd; memset(&sd, 0, sizeof sd);
@@ -52,6 +109,7 @@ static int d3d11(HWND w, DWORD ate) {
         if (nvp != 1 || depois.TopLeftX != 17 || depois.Width != 640) { printf("ERRO: o estado do jogo mudou depois do Present\n"); return 2; }
         ID3D11RenderTargetView_Release(rtv); ID3D11Texture2D_Release(bb);
         n++;
+        if (n == 90 && getenv("NIWGL_TESTE_ENTRADA")) confereEntrada(w);
     }
     printf("d3d11 quadros=%d\n", n);
     return 0;
@@ -224,6 +282,7 @@ int main(int argc, char **argv) {
     const char *qual = argc > 1 ? argv[1] : "11";
     DWORD ate = GetTickCount() + (argc > 2 ? atoi(argv[2]) : 4) * 1000;
     HWND w = janela(!strcmp(qual, "gl") || !strcmp(qual, "vk"));
+    if (getenv("NIWGL_TESTE_ENTRADA")) preparaDInput();
     Sleep(800); // o overlay prepara as trocas numa thread própria
     if (!strcmp(qual, "12")) return d3d12(w, ate);
     if (!strcmp(qual, "9")) return d3d9(w, ate);

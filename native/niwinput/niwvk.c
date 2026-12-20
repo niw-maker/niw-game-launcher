@@ -343,7 +343,7 @@ static VkSemaphore desenhaVk(Troca *t, VkQueue q, uint32_t idx, uint32_t nEspera
 static VKAPI_ATTR VkResult VKAPI_CALL n_QueuePresentKHR(VkQueue q, const VkPresentInfoKHR *pi) {
     Disp *d = dispDe(CHAVE(q));
     if (!d) return VK_ERROR_DEVICE_LOST;
-    contaQuadro(); confereAtalho();
+    contaQuadro(); atalhoQuadro();
     if (!overlayVisivel() || d->falhou) return d->QueuePresentKHR(q, pi);
     EnterCriticalSection(&g_cs);
     VkSemaphore prontos[16]; uint32_t np = 0;

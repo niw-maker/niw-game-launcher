@@ -13,6 +13,7 @@
 #include <d3d11on12.h>
 #include <dxgi1_4.h>
 
+#define NIW_DLL
 #include "texto.c"
 
 
@@ -401,16 +402,23 @@ static int preparaD3D12(void) {
 }
 
 #include "overlay_9gl.c"
+#include "entrada.c"
+
+// a camada Vulkan (niwvk.dll) usa o mesmo menu: o estado e os atalhos daqui
+__declspec(dllexport) EstadoOv *WINAPI NiwOvEstado(void) { return g_ovLigado ? &g_ovLocal : NULL; }
+__declspec(dllexport) void WINAPI NiwOvAtalho(void) { confereAtalho(); }
 
 // espera o jogo carregar a parte gráfica e prepara as trocas (fora do DllMain); o OpenGL vai pelas importações
 static DWORD WINAPI vigiaGraficos(LPVOID p) {
     (void)p;
     int f11 = 0, f12 = 0, ok11 = 0, ok12 = 0, busca9 = g_tarde ? 3 : 0;
-    for (int i = 0; i < 1200 && !(ok11 && ok12 && !busca9); i++) { // até 5 minutos
+    for (int i = 0; i < 1200; i++) { // 5 minutos
         if (!ok11 && f11 < 3 && GetModuleHandleW(L"dxgi.dll")) { ok11 = preparaD3D11(); if (!ok11) f11++; }
         if (!ok12 && f12 < 3 && GetModuleHandleW(L"d3d12.dll")) { ok12 = preparaD3D12(); if (!ok12) f12++; }
         // jogo já aberto em DirectX 9: procura o dispositivo dele agora e mais duas vezes (o jogo pode recriar a tela)
         if (busca9 && i % 60 == 0 && GetModuleHandleW(L"d3d9.dll")) { procuraDispositivos9(); busca9--; }
+        procuraDInput();
+        if (i % 8 == 7) trocaEmTodos(); // módulos do jogo carregados por caminhos que a DLL não vê (menu do overlay)
         Sleep(250);
     }
     return 0;
@@ -426,6 +434,8 @@ static void ligaOverlay(void) {
     leInfoJogo();
     g_tlsDentro = TlsAlloc();
     ligaImportacoesGraficas();
+    ligaEntrada();
+    g_ovLigado = 1;
     HANDLE t = CreateThread(NULL, 0, vigiaGraficos, NULL, 0, NULL);
     if (t) CloseHandle(t);
 }

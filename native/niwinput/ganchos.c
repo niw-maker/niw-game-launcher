@@ -46,6 +46,9 @@ static volatile LONG g_wgiBloqueado, g_escondidos;
 static int opt_controle = 1; // 0 = só o overlay (o Niw Input não mexe nos controles)
 static int g_tarde; // a DLL entrou com o jogo já aberto (jogos da Steam): procura o que o jogo já criou
 static int opt_depurar; // NIWINPUT_DEPURAR=1: registra cada DLL carregada e cada classe WinRT pedida
+// entrada.c (menu do overlay segura a entrada do jogo)
+static FARPROC entradaPorNome(HMODULE m, LPCSTR n, FARPROC r);
+static void rawLido(UINT cmd, LPVOID d, UINT r);
 
 static int ehXInput(const char *n) {
     const char *b = strrchr(n, '\\'); if (!b) b = strrchr(n, '/'); b = b ? b + 1 : n;
@@ -73,6 +76,7 @@ static int moduloDoSistema(HMODULE m) {
     const WCHAR *b = wcsrchr(p, L'\\'); b = b ? b + 1 : p;
     // camadas da Steam e do crack ficam como estão
     if (_wcsnicmp(b, L"gameoverlayrenderer", 19) == 0 || _wcsnicmp(b, L"OnlineFix", 9) == 0) return 1;
+    if (_wcsicmp(b, L"niwvk.dll") == 0) return 1; // a camada Vulkan do overlay lê o teclado de verdade
     return m == g_eu;
 }
 
@@ -105,7 +109,7 @@ static void trocaNoModulo(HMODULE m, const Troca *t, int qt) {
                 else if (siAcessor(fn)) novo = siAcessor(fn) == (void *)1 ? (void *)si_AcessorInput : (void *)si_AcessorCtrl;
                 else novo = siTroca(fn);
             } else {
-                for (int i = 0; i < qt; i++) if (fn && t[i].nome && strcmp(fn, t[i].nome) == 0) {
+                for (int i = 0; i < qt; i++) if ((fn && t[i].nome && strcmp(fn, t[i].nome) == 0) || (!fn && !t[i].nome && t[i].ordinal == ord && ehXInput(dll))) {
                     if (t[i].orig && !*t[i].orig) *t[i].orig = (void *)iat->u1.Function;
                     novo = t[i].novo;
                     break;
@@ -121,7 +125,7 @@ static void trocaNoModulo(HMODULE m, const Troca *t, int qt) {
     }
 }
 
-static Troca g_trocas[16];
+static Troca g_trocas[48];
 static int g_nTrocas;
 static CRITICAL_SECTION g_csGanchos;
 
@@ -145,13 +149,13 @@ static int ehOverlay(const WCHAR *n) { const WCHAR *b = wcsrchr(n, L'\\'); b = b
 static HMODULE semOverlay(void) { static LONG uma; if (InterlockedExchange(&uma, 1) == 0) logf_("camada da Steam (overlay/Steam Input) mantida fora do jogo"); SetLastError(ERROR_MOD_NOT_FOUND); return NULL; }
 
 static HMODULE WINAPI n_LoadLibraryA(LPCSTR n) {
-    if (opt_depurar && n) logf_("LoadLibraryA %s", n); if (n && ehXInput(n)) return marcaXInput(); if (n && opt_semOverlay) { WCHAR w[MAX_PATH]; MultiByteToWideChar(CP_ACP, 0, n, -1, w, MAX_PATH); if (ehOverlay(w)) return semOverlay(); } return depoisDeCarregar(o_LoadLibraryA(n)); }
+    if (opt_depurar && n) logf_("LoadLibraryA %s", n); if (opt_controle && n && ehXInput(n)) return marcaXInput(); if (n && opt_semOverlay) { WCHAR w[MAX_PATH]; MultiByteToWideChar(CP_ACP, 0, n, -1, w, MAX_PATH); if (ehOverlay(w)) return semOverlay(); } return depoisDeCarregar(o_LoadLibraryA(n)); }
 static HMODULE WINAPI n_LoadLibraryW(LPCWSTR n) {
-    if (opt_depurar && n) logf_("LoadLibraryW %ls", n); if (n && ehXInputW(n)) return marcaXInput(); if (n && opt_semOverlay && ehOverlay(n)) return semOverlay(); return depoisDeCarregar(o_LoadLibraryW(n)); }
+    if (opt_depurar && n) logf_("LoadLibraryW %ls", n); if (opt_controle && n && ehXInputW(n)) return marcaXInput(); if (n && opt_semOverlay && ehOverlay(n)) return semOverlay(); return depoisDeCarregar(o_LoadLibraryW(n)); }
 static HMODULE WINAPI n_LoadLibraryExA(LPCSTR n, HANDLE f, DWORD fl) {
-    if (opt_depurar && n) logf_("LoadLibraryExA %s (0x%lx)", n, fl); if (n && ehXInput(n) && !(fl & (LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE))) return marcaXInput(); if (n && opt_semOverlay) { WCHAR w[MAX_PATH]; MultiByteToWideChar(CP_ACP, 0, n, -1, w, MAX_PATH); if (ehOverlay(w)) return semOverlay(); } return depoisDeCarregar(o_LoadLibraryExA(n, f, fl)); }
+    if (opt_depurar && n) logf_("LoadLibraryExA %s (0x%lx)", n, fl); if (opt_controle && n && ehXInput(n) && !(fl & (LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE))) return marcaXInput(); if (n && opt_semOverlay) { WCHAR w[MAX_PATH]; MultiByteToWideChar(CP_ACP, 0, n, -1, w, MAX_PATH); if (ehOverlay(w)) return semOverlay(); } return depoisDeCarregar(o_LoadLibraryExA(n, f, fl)); }
 static HMODULE WINAPI n_LoadLibraryExW(LPCWSTR n, HANDLE f, DWORD fl) {
-    if (opt_depurar && n) logf_("LoadLibraryExW %ls (0x%lx)", n, fl); if (n && ehXInputW(n) && !(fl & (LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE))) return marcaXInput(); if (n && opt_semOverlay && ehOverlay(n)) return semOverlay(); return depoisDeCarregar(o_LoadLibraryExW(n, f, fl)); }
+    if (opt_depurar && n) logf_("LoadLibraryExW %ls (0x%lx)", n, fl); if (opt_controle && n && ehXInputW(n) && !(fl & (LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE))) return marcaXInput(); if (n && opt_semOverlay && ehOverlay(n)) return semOverlay(); return depoisDeCarregar(o_LoadLibraryExW(n, f, fl)); }
 
 static HRESULT WINAPI n_RoGetActivationFactory(void *hstr, REFIID iid, void **f) {
     if (opt_bloquearWgi && !o_WindowsGetStringRawBuffer) { HMODULE cb = GetModuleHandleW(L"combase.dll"); if (cb) o_WindowsGetStringRawBuffer = (PWindowsGetStringRawBuffer)o_GetProcAddress(cb, "WindowsGetStringRawBuffer"); }
@@ -171,6 +175,7 @@ static HRESULT WINAPI n_RoGetActivationFactory(void *hstr, REFIID iid, void **f)
 static FARPROC WINAPI n_GetProcAddress(HMODULE m, LPCSTR n) {
     FARPROC r = o_GetProcAddress(m, n);
     if (!r || !n || IS_INTRESOURCE(n)) return r;
+    { FARPROC e = entradaPorNome(m, n, r); if (e != r) return e; }
     if (si_ativo) {
         void *t = siTroca(n);
         if (t) return (FARPROC)t;
@@ -224,6 +229,7 @@ static UINT WINAPI n_GetRawInputDeviceList(PRAWINPUTDEVICELIST l, PUINT n, UINT 
 static UINT WINAPI n_GetRawInputData(HRAWINPUT h, UINT cmd, LPVOID d, PUINT tam, UINT hdr) {
     if (!o_GetRawInputData) o_GetRawInputData = (PGetRawInputData)o_GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetRawInputData");
     UINT r = o_GetRawInputData(h, cmd, d, tam, hdr);
+    rawLido(cmd, d, r);
     if (opt_esconderPs && g_xinputUsado && !g_nativo && d && r != (UINT)-1 && r >= sizeof(RAWINPUTHEADER)) {
         RAWINPUTHEADER *ri = (RAWINPUTHEADER *)d;
         if (ri->dwType == RIM_TYPEHID && rawSony(ri->hDevice)) { SetLastError(ERROR_INVALID_HANDLE); return (UINT)-1; }

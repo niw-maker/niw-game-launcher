@@ -476,8 +476,8 @@ static DWORD estado(DWORD user, NIW_STATE *s, int ex) {
 }
 
 // ------------------------------------------------------------------ funções exportadas (as mesmas da XInput)
-__declspec(dllexport) DWORD WINAPI XInputGetState(DWORD user, NIW_STATE *s) { return estado(user, s, 0); }
-__declspec(dllexport) DWORD WINAPI XInputGetStateEx(DWORD user, NIW_STATE *s) { return estado(user, s, 1); }
+__declspec(dllexport) DWORD WINAPI XInputGetState(DWORD user, NIW_STATE *s) { return padBloqueado(estado(user, s, 0), s); } // menu do overlay aberto: o jogo vê o controle parado
+__declspec(dllexport) DWORD WINAPI XInputGetStateEx(DWORD user, NIW_STATE *s) { return padBloqueado(estado(user, s, 1), s); }
 
 __declspec(dllexport) DWORD WINAPI XInputSetState(DWORD user, NIW_VIBRATION *v) {
     inicia();
@@ -539,6 +539,7 @@ __declspec(dllexport) DWORD WINAPI XInputGetBatteryInformation(DWORD user, BYTE 
 __declspec(dllexport) DWORD WINAPI XInputGetKeystroke(DWORD user, DWORD res, NIW_KEYSTROKE *k) {
     inicia();
     if (!k) return ERROR_BAD_ARGUMENTS;
+    if (g_menuAberto) return ERROR_EMPTY; // menu do overlay aberto: nenhum botão chega ao jogo
     if (user == 0xFF) return sys_GetKeystroke ? sys_GetKeystroke(user, res, k) : ERROR_EMPTY;
     if (user >= 4) return ERROR_BAD_ARGUMENTS;
     int m = mapa(user);

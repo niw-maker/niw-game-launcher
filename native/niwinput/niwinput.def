@@ -16,3 +16,5 @@ EXPORTS
     XInputGetCapabilitiesEx          @108 NONAME
     NiwInputInfo                     @200
     NiwInputAnexar                   @201
+    NiwOvEstado                      @202
+    NiwOvAtalho                      @203
