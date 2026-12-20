@@ -16,8 +16,10 @@ v0.22.0 — Upscale com IA pelo menu do jogo (20/12/2026)
   daqui, a IA funcionou mesmo com a opção em 0 (o pedido direto do programa parece valer sem ela); a janela fica
   como garantia. Não testei num PC em que a opção nunca foi ligada.
 - Mouse: o cursor de verdade fica preso na área do jogo (pequena, escondida atrás da imagem aumentada) e o
-  launcher desenha o cursor na posição aumentada. Por isso o cursor parece andar mais rápido (1,5x ou 2x) nos
-  menus do jogo. Câmera de jogo em primeira pessoa não muda.
+  launcher desenha o cursor na posição aumentada. (v0.22.1) Para o cursor não parecer mais rápido, a velocidade
+  do ponteiro do Windows é reduzida na mesma proporção enquanto a imagem aumentada está na tela (só na memória,
+  não grava a configuração; volta no Alt+Tab e ao desligar). Com "Aumentar a precisão do ponteiro" ligada no
+  Windows a proporção fica aproximada.
 - Um quadro a mais de atraso (a captura do Windows), como no Lossless Scaling.
 - Jogos em HDR aparecem sem HDR na imagem aumentada.
 - Testado com jogos de teste (captura fora da tela, IA ligada/desligada, clique no menu); ainda não testado em

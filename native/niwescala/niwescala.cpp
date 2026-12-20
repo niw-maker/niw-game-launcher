@@ -241,9 +241,27 @@ static void desenhaCursor(ID3D11DeviceContext *ctx, Desenho &d, CursorTex &c, fl
 
 // o cursor de verdade é escondido e preso enquanto a imagem aumentada está na tela; sempre devolvido ao sair
 static bool g_cursorEscondido, g_cursorPreso;
+// velocidade do ponteiro (1 a 20) reduzida na proporção do aumento: o cursor desenhado anda como antes.
+// Só na memória do Windows (não grava a configuração); a original fica num arquivo para o --restaura.
+static int g_velOriginal;
+static std::wstring arqVelocidade() { wchar_t t[MAX_PATH]; GetTempPathW(MAX_PATH, t); return std::wstring(t) + L"niwescala-velocidade.txt"; }
+static void reduzVelocidade(double k) {
+    if (g_velOriginal || k <= 1.05) return;
+    int v = 0; if (!SystemParametersInfoW(SPI_GETMOUSESPEED, 0, &v, 0) || v <= 0) return;
+    int nova = std::max(1, (int)(v / k + 0.5));
+    if (nova == v) return;
+    FILE *f = nullptr; if (!_wfopen_s(&f, arqVelocidade().c_str(), L"w") && f) { fprintf(f, "%d", v); fclose(f); }
+    if (SystemParametersInfoW(SPI_SETMOUSESPEED, 0, (PVOID)(INT_PTR)nova, 0)) g_velOriginal = v;
+}
+static void devolveVelocidade() {
+    if (!g_velOriginal) return;
+    SystemParametersInfoW(SPI_SETMOUSESPEED, 0, (PVOID)(INT_PTR)g_velOriginal, 0);
+    g_velOriginal = 0; DeleteFileW(arqVelocidade().c_str());
+}
 static void soltaCursor() {
     if (g_cursorEscondido) { MagShowSystemCursor(TRUE); g_cursorEscondido = false; }
     if (g_cursorPreso) { ClipCursor(nullptr); g_cursorPreso = false; }
+    devolveVelocidade();
 }
 static LONG WINAPI aoTravar(EXCEPTION_POINTERS *) { soltaCursor(); return EXCEPTION_CONTINUE_SEARCH; }
 static BOOL WINAPI aoFechar(DWORD) { soltaCursor(); return FALSE; }
@@ -255,7 +273,9 @@ int wmain(int argc, wchar_t **argv) {
     DWORD pid = 0; HWND jogo = nullptr; std::wstring modo = L"ia", foto; RECT saidaTeste = {}; bool temSaida = false; int segundos = 0;
     POINT cursorTeste = { -1, -1 };
     // --restaura: devolve o cursor do sistema (usado pelo launcher se o Niw Escala fechar de um jeito errado)
-    if (argc > 1 && !wcscmp(argv[1], L"--restaura")) { MagInitialize(); MagShowSystemCursor(TRUE); ClipCursor(nullptr); MagUninitialize(); return 0; }
+    if (argc > 1 && !wcscmp(argv[1], L"--restaura")) { MagInitialize(); MagShowSystemCursor(TRUE); ClipCursor(nullptr); MagUninitialize();
+        FILE *f = nullptr; int v = 0; if (!_wfopen_s(&f, arqVelocidade().c_str(), L"r") && f) { if (fscanf_s(f, "%d", &v) == 1 && v > 0) SystemParametersInfoW(SPI_SETMOUSESPEED, 0, (PVOID)(INT_PTR)v, 0); fclose(f); DeleteFileW(arqVelocidade().c_str()); }
+        return 0; }
     for (int i = 1; i < argc; i++) {
         std::wstring a = argv[i]; const wchar_t *v = i + 1 < argc ? argv[i + 1] : L"";
         if (a == L"--pid") { pid = wcstoul(v, nullptr, 10); i++; }
@@ -409,6 +429,7 @@ int wmain(int argc, wchar_t **argv) {
                 GetClipCursor(&atual);
                 if (atual.left < area.left || atual.top < area.top || atual.right > area.right || atual.bottom > area.bottom) { ClipCursor(&area); g_cursorPreso = true; }
                 if (!g_cursorEscondido && MagShowSystemCursor(FALSE)) g_cursorEscondido = true;
+                reduzVelocidade(kEsc);
             }
             if (mostra && (cur.h == ci.hCursor || fazCursor(dev.get(), ci.hCursor, cur)))
                 desenhaCursor(ctx.get(), des, cur, (float)(dest.left + (pt.x - o.x) * kEsc), (float)(dest.top + (pt.y - o.y) * kEsc), sw, sh);
