@@ -46,6 +46,7 @@ typedef struct {
 static Desenho g_d;
 static void *g_devAtual; // ponteiro do dispositivo (D3D11) ou da fila (D3D12) para o qual os recursos foram criados
 static int g_falhas;
+static volatile DWORD g_ultimoGL9; // último quadro desenhado pelo OpenGL ou Direct3D 9 (o driver pode apresentá-los por uma DXGI interna)
 static int g_fotoFeita;
 
 #define SOLTA(p) do { if (p) { (p)->lpVtbl->Release(p); (p) = NULL; } } while (0)
@@ -270,6 +271,8 @@ static ID3D12CommandQueue *filaDoJogo(ID3D12Device *d12) {
 }
 
 static void antesDoQuadro(IDXGISwapChain *sc) {
+    // OpenGL/Direct3D 9 que o driver apresenta por uma DXGI interna: quem conta e desenha é o caminho deles
+    if (g_ultimoGL9 && GetTickCount() - g_ultimoGL9 < 1000) return;
     contaQuadro();
     confereAtalho();
     if (!overlayVisivel() || g_falhas >= 3) return;

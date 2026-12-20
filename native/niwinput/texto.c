@@ -4,6 +4,7 @@
 // sem receber nada enquanto o menu está aberto.
 // Quem inclui precisa ter logf_() e envInt() antes. A DLL (niwinput.dll) define NIW_DLL: nela ficam também
 // os ganchos que seguram a entrada do jogo (entrada.c) e o estado que a camada Vulkan usa junto.
+#include <math.h>
 
 // ---------------------------------------------------------------- estado do overlay
 // Na camada Vulkan, se a DLL estiver no mesmo jogo, o estado usado é o DELA (um menu só para os dois)
@@ -15,7 +16,7 @@ typedef struct {
     float W, H;                      // tela do último quadro desenhado
     float mx, my; int mouseVisivel;  // cursor em pixels da tela do jogo
     int foco, aperto;                // botão em destaque; botão apertado com o mouse (-1 = nenhum)
-    int nBot; float bot[8][4]; int acaoBot[8];
+    int nBot; float bot[12][4]; int acaoBot[12];
     // o que é devolvido ao jogo quando o menu fecha
     HWND janela; POINT posAntes; RECT clipJogo; int temClip; HCURSOR cursorJogo; int cursorTrocado;
 } EstadoOv;
@@ -39,7 +40,7 @@ static int g_abrirNoInicio, g_testeClique = -1, g_mouseFixo; // testes: NIWINPUT
 static DWORD WINAPI pedeBackup(LPVOID p);
 static void abreMenu(HWND w);
 
-enum { A_FPS, A_POS, A_BACKUP, A_FECHAR };
+enum { A_FPS, A_BACKUP, A_FECHAR, A_CANTO0 }; // A_CANTO0..+3: canto do contador (0 sup. esq., 1 sup. dir., 2 inf. esq., 3 inf. dir.)
 
 // texto em UTF-8 escrito no código (comentários e mensagens) para as letras do atlas
 static void cp1252(const char *utf8, char *saida, int tam) {
@@ -225,9 +226,8 @@ static void trocaFps(void) {
 
 static void acaoMenu(int a) {
     if (a == A_FPS) trocaFps();
-    else if (a == A_POS) {
-        static const int prox[4] = { 1, 3, 0, 2 }; // sentido horário: sup. esq. → sup. dir. → inf. dir. → inf. esq.
-        opt_fpsPos = prox[opt_fpsPos & 3];
+    else if (a >= A_CANTO0 && a <= A_CANTO0 + 3) {
+        opt_fpsPos = a - A_CANTO0;
         if (!g_fpsVisivel) InterlockedExchange(&g_fpsVisivel, 1);
         HANDLE t = CreateThread(NULL, 0, guardaPosicao, (LPVOID)(INT_PTR)opt_fpsPos, 0, NULL); if (t) CloseHandle(t);
         logf_("overlay: contador de FPS no canto %d", opt_fpsPos);
@@ -276,6 +276,8 @@ static WORD lePads(void) {
             b |= s.botoes;
             if (s.ly > 16000) b |= 0x0001;
             if (s.ly < -16000) b |= 0x0002;
+            if (s.lx < -16000) b |= 0x0004;
+            if (s.lx > 16000) b |= 0x0008;
         } else ligados &= ~(1 << i);
     }
     return b;
@@ -283,11 +285,11 @@ static WORD lePads(void) {
 
 // a cada quadro: atalhos, mouse, teclado e controle do menu (veja confereAtalho)
 static void confereAtalhoDentro(void) {
-    static int aF2, aF1, a1, a2, aEsc, aCima, aBaixo, aTab, aEnter, aEspaco, aMouse;
+    static int aF2, aF1, a1, a2, aEsc, aCima, aBaixo, aTab, aEnter, aEspaco, aMouse, aEsq, aDir;
     static WORD padAntes; static float mxAntes = -1, myAntes = -1;
     int shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
     int f2 = teclaNova(VK_F2, &aF2), f1 = teclaNova(VK_F1, &aF1), um = teclaNova('1', &a1), dois = teclaNova('2', &a2), esc = teclaNova(VK_ESCAPE, &aEsc);
-    int cima = teclaNova(VK_UP, &aCima), baixo = teclaNova(VK_DOWN, &aBaixo), tab = teclaNova(VK_TAB, &aTab);
+    int cima = teclaNova(VK_UP, &aCima) | teclaNova(VK_LEFT, &aEsq), baixo = teclaNova(VK_DOWN, &aBaixo) | teclaNova(VK_RIGHT, &aDir), tab = teclaNova(VK_TAB, &aTab);
     int enter = teclaNova(VK_RETURN, &aEnter) | teclaNova(VK_SPACE, &aEspaco);
     if (g_abrirNoInicio && !g_menuAberto) { g_abrirNoInicio = 0; abreMenu(NULL); }
     int aberto = g_menuAberto;
@@ -321,8 +323,8 @@ static void confereAtalhoDentro(void) {
     // teclado e controle
     WORD pad = lePads(), padNovo = pad & ~padAntes; padAntes = pad;
     int n = g_ov->nBot;
-    if (padNovo & 0x0001) cima = 1;
-    if (padNovo & 0x0002) baixo = 1;
+    if (padNovo & 0x0005) cima = 1;  // direcional para cima ou para a esquerda
+    if (padNovo & 0x000A) baixo = 1; // para baixo ou para a direita
     if (padNovo & 0x1000) enter = 1;
     if ((padNovo & 0x2000) || esc) { fechaMenu(); return; }
     if (n > 0 && cima) g_ov->foco = g_ov->foco <= 0 ? n - 1 : g_ov->foco - 1;
@@ -341,15 +343,47 @@ static void confereAtalho(void) {
     InterlockedExchange(&ocupado, 0);
 }
 
-// ---------------------------------------------------------------- letras (desenhadas pelo GDI numa textura)
-// ASCII e as letras acentuadas do Windows-1252, em linhas; nos códigos 1 e 2, o cursor (contorno e miolo)
+// ---------------------------------------------------------------- letras e ícones (desenhados pelo GDI numa textura)
+// Segoe UI em negrito e normal (ASCII e as letras acentuadas do Windows-1252), ícones do Windows (Segoe Fluent
+// Icons / Segoe MDL2 Assets), um círculo liso (cantos arredondados, bolinha da chave) e o cursor em seta
 #define ATLAS_W 1024
-#define ATLAS_H 512
+#define ATLAS_H 1024
 typedef struct { float u0, u1, v0, v1, larg; } Glifo;
-static Glifo g_gl[256];
-static float g_altLetra, g_uBranco, g_vBranco;
+typedef struct { Glifo g[256]; float alt; } Fonte;
+static Fonte g_neg, g_reg;
+enum { IC_FPS, IC_NUVEM, IC_ENVIAR, IC_VOLTAR, IC_TELA, N_ICONES };
+static const WCHAR ICONES[N_ICONES] = { 0xE9D9, 0xE753, 0xE898, 0xE768, 0xE7F4 }; // velocímetro, nuvem, enviar, jogar, tela
+static Glifo g_ic[N_ICONES], g_disco, g_seta[2];
+static float g_altIcone, g_uBranco, g_vBranco;
 #define CURSOR_W 34
 #define CURSOR_H 46
+#define DISCO 64
+
+static void fonteNoAtlas(HDC dc, Fonte *fo, int tam, int peso, int *y) {
+    HFONT f = CreateFontW(-tam, 0, 0, 0, peso, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Segoe UI");
+    HGDIOBJ velha = SelectObject(dc, f);
+    TEXTMETRICW tm; GetTextMetricsW(dc, &tm);
+    fo->alt = (float)tm.tmHeight;
+    int x = 2, alt = tm.tmHeight + 4;
+    for (int c = 32; c < 256; c++) {
+        if (c >= 127 && c < 160) continue;
+        char b = (char)c; WCHAR w;
+        MultiByteToWideChar(1252, 0, &b, 1, &w, 1);
+        SIZE s; GetTextExtentPoint32W(dc, &w, 1, &s);
+        if (x + s.cx + 4 > ATLAS_W) { x = 2; *y += alt; }
+        TextOutW(dc, x, *y, &w, 1);
+        Glifo *g = &fo->g[c];
+        g->u0 = (float)x / ATLAS_W; g->u1 = (float)(x + s.cx) / ATLAS_W;
+        g->v0 = (float)*y / ATLAS_H; g->v1 = (float)(*y + tm.tmHeight) / ATLAS_H; g->larg = (float)s.cx;
+        x += s.cx + 4;
+    }
+    *y += alt;
+    SelectObject(dc, velha); DeleteObject(f);
+}
+
+static void guardaGlifo(Glifo *g, int x, int y, int w, int h) {
+    g->u0 = (float)x / ATLAS_W; g->u1 = (float)(x + w) / ATLAS_W; g->v0 = (float)y / ATLAS_H; g->v1 = (float)(y + h) / ATLAS_H; g->larg = (float)w;
+}
 
 static BYTE *criaAtlas(void) {
     HDC dc = CreateCompatibleDC(NULL);
@@ -360,29 +394,35 @@ static BYTE *criaAtlas(void) {
     HBITMAP bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
     if (!bmp) { DeleteDC(dc); return NULL; }
     HGDIOBJ velhoBmp = SelectObject(dc, bmp);
-    HFONT f = CreateFontW(-36, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Segoe UI");
-    HGDIOBJ velhaFonte = SelectObject(dc, f);
     SetTextColor(dc, RGB(255, 255, 255)); SetBkMode(dc, TRANSPARENT);
-    TEXTMETRICW tm; GetTextMetricsW(dc, &tm);
-    g_altLetra = (float)tm.tmHeight;
-    int x = 2, y = 2, alt = tm.tmHeight + 4;
-    for (int c = 32; c < 256; c++) {
-        if (c >= 127 && c < 160) continue;
-        char b = (char)c; WCHAR w;
-        MultiByteToWideChar(1252, 0, &b, 1, &w, 1);
-        SIZE s; GetTextExtentPoint32W(dc, &w, 1, &s);
-        if (x + s.cx + 4 > ATLAS_W) { x = 2; y += alt; }
-        if (y + alt > ATLAS_H) break;
-        TextOutW(dc, x, y, &w, 1);
-        Glifo *g = &g_gl[c];
-        g->u0 = (float)x / ATLAS_W; g->u1 = (float)(x + s.cx) / ATLAS_W;
-        g->v0 = (float)y / ATLAS_H; g->v1 = (float)(y + tm.tmHeight) / ATLAS_H; g->larg = (float)s.cx;
-        x += s.cx + 4;
+    int y = 2;
+    fonteNoAtlas(dc, &g_neg, 40, FW_BOLD, &y);
+    fonteNoAtlas(dc, &g_reg, 32, FW_NORMAL, &y);
+    // ícones: Segoe Fluent Icons (Windows 11) ou Segoe MDL2 Assets (Windows 10), mesmos códigos
+    HFONT fi = CreateFontW(-48, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Segoe Fluent Icons");
+    HGDIOBJ velha = SelectObject(dc, fi);
+    WCHAR face[64] = L""; GetTextFaceW(dc, 64, face);
+    if (lstrcmpiW(face, L"Segoe Fluent Icons")) {
+        SelectObject(dc, velha); DeleteObject(fi);
+        fi = CreateFontW(-48, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Segoe MDL2 Assets");
+        SelectObject(dc, fi);
     }
+    TEXTMETRICW tm; GetTextMetricsW(dc, &tm);
+    g_altIcone = (float)tm.tmHeight;
+    int x = 2;
+    for (int i = 0; i < N_ICONES; i++) {
+        SIZE s; GetTextExtentPoint32W(dc, &ICONES[i], 1, &s);
+        TextOutW(dc, x, y, &ICONES[i], 1);
+        guardaGlifo(&g_ic[i], x, y, s.cx, tm.tmHeight);
+        x += s.cx + 6;
+    }
+    SelectObject(dc, velha); DeleteObject(fi);
     // quadradinho branco: fundo das caixas
-    x = 2; y += alt;
-    RECT r = { x, y, x + 8, y + 8 }; FillRect(dc, &r, (HBRUSH)GetStockObject(WHITE_BRUSH));
-    g_uBranco = (x + 4.0f) / ATLAS_W; g_vBranco = (y + 4.0f) / ATLAS_H;
+    RECT r = { x + 8, y, x + 16, y + 8 }; FillRect(dc, &r, (HBRUSH)GetStockObject(WHITE_BRUSH));
+    g_uBranco = (x + 12.0f) / ATLAS_W; g_vBranco = (y + 4.0f) / ATLAS_H;
+    int xDisco = x + 30, yDisco = y;
+    guardaGlifo(&g_disco, xDisco, yDisco, DISCO, DISCO);
+    y += tm.tmHeight + 6 > DISCO + 4 ? tm.tmHeight + 6 : DISCO + 4;
     // cursor em seta, com a ponta em (3,3) de cada célula: contorno (seta engordada) e miolo
     HPEN caneta = CreatePen(PS_SOLID, 5, RGB(255, 255, 255));
     HGDIOBJ velhaCaneta = SelectObject(dc, caneta), velhoPincel = SelectObject(dc, GetStockObject(WHITE_BRUSH));
@@ -392,9 +432,7 @@ static BYTE *criaAtlas(void) {
         POINT p[7]; for (int i = 0; i < 7; i++) { p[i].x = cx + 3 + seta[i].x; p[i].y = cy + 3 + seta[i].y; }
         SelectObject(dc, k == 0 ? (HGDIOBJ)caneta : GetStockObject(NULL_PEN));
         Polygon(dc, p, 7);
-        Glifo *g = &g_gl[1 + k];
-        g->u0 = (float)cx / ATLAS_W; g->u1 = (float)(cx + CURSOR_W) / ATLAS_W;
-        g->v0 = (float)cy / ATLAS_H; g->v1 = (float)(cy + CURSOR_H) / ATLAS_H; g->larg = 0; // larg 0: não entra no texto
+        guardaGlifo(&g_seta[k], cx, cy, CURSOR_W, CURSOR_H);
     }
     SelectObject(dc, velhaCaneta); SelectObject(dc, velhoPincel); DeleteObject(caneta);
     GdiFlush();
@@ -402,9 +440,15 @@ static BYTE *criaAtlas(void) {
     if (rgba) {
         const BYTE *src = (const BYTE *)bits;
         for (int i = 0; i < ATLAS_W * ATLAS_H; i++) { rgba[i * 4] = rgba[i * 4 + 1] = rgba[i * 4 + 2] = 255; rgba[i * 4 + 3] = src[i * 4 + 1]; }
+        // círculo liso (borda suavizada pela distância ao centro)
+        for (int dy = 0; dy < DISCO; dy++) for (int dx = 0; dx < DISCO; dx++) {
+            float ex = dx + 0.5f - DISCO / 2.0f, ey = dy + 0.5f - DISCO / 2.0f;
+            float a = DISCO / 2.0f - sqrtf(ex * ex + ey * ey) + 0.5f;
+            rgba[((yDisco + dy) * ATLAS_W + xDisco + dx) * 4 + 3] = (BYTE)(a <= 0 ? 0 : a >= 1 ? 255 : a * 255);
+        }
     }
-    SelectObject(dc, velhaFonte); SelectObject(dc, velhoBmp);
-    DeleteObject(f); DeleteObject(bmp); DeleteDC(dc);
+    SelectObject(dc, velhoBmp);
+    DeleteObject(bmp); DeleteDC(dc);
     return rgba;
 }
 
@@ -413,54 +457,77 @@ static BYTE *g_atlas;
 static BYTE *pegaAtlas(void) { if (!g_atlas) g_atlas = criaAtlas(); return g_atlas; }
 
 typedef struct { float x, y, u, v, r, g, b, a; } Vertice;
-#define MAX_VERT (6 * 1200)
+#define MAX_VERT (6 * 1500)
 
-// ---------------------------------------------------------------- texto
+// ---------------------------------------------------------------- formas e texto
 static int g_nv;
 static Vertice g_v[MAX_VERT];
+static float g_W, g_H; // tela do quadro que está sendo montado
+static float g_barraCima, g_barraBaixo; // com o menu aberto, o contador fica entre as barras dele
 
-static void quad(float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1, const float *c, float W, float H) {
+static void quad(float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1, const float *c) {
     if (g_nv + 6 > MAX_VERT) return;
-    float X0 = x0 / W * 2 - 1, X1 = x1 / W * 2 - 1, Y0 = 1 - y0 / H * 2, Y1 = 1 - y1 / H * 2;
+    float X0 = x0 / g_W * 2 - 1, X1 = x1 / g_W * 2 - 1, Y0 = 1 - y0 / g_H * 2, Y1 = 1 - y1 / g_H * 2;
     Vertice q[6] = {
         { X0, Y0, u0, v0, c[0], c[1], c[2], c[3] }, { X1, Y0, u1, v0, c[0], c[1], c[2], c[3] }, { X0, Y1, u0, v1, c[0], c[1], c[2], c[3] },
         { X1, Y0, u1, v0, c[0], c[1], c[2], c[3] }, { X1, Y1, u1, v1, c[0], c[1], c[2], c[3] }, { X0, Y1, u0, v1, c[0], c[1], c[2], c[3] },
     };
     memcpy(&g_v[g_nv], q, sizeof q); g_nv += 6;
 }
+static void quadG(const Glifo *g, float x0, float y0, float x1, float y1, const float *c) { quad(x0, y0, x1, y1, g->u0, g->v0, g->u1, g->v1, c); }
+static void caixa(float x0, float y0, float x1, float y1, const float *c) { quad(x0, y0, x1, y1, g_uBranco, g_vBranco, g_uBranco, g_vBranco, c); }
 
-static void caixa(float x0, float y0, float x1, float y1, const float *c, float W, float H) { quad(x0, y0, x1, y1, g_uBranco, g_vBranco, g_uBranco, g_vBranco, c, W, H); }
+// retângulo de cantos arredondados (miolo + lados + quartos do círculo)
+static void arredondado(float x0, float y0, float x1, float y1, float r, const float *c) {
+    if (r * 2 > x1 - x0) r = (x1 - x0) / 2;
+    if (r * 2 > y1 - y0) r = (y1 - y0) / 2;
+    float um = (g_disco.u0 + g_disco.u1) / 2, vm = (g_disco.v0 + g_disco.v1) / 2;
+    caixa(x0 + r, y0, x1 - r, y1, c);
+    caixa(x0, y0 + r, x0 + r, y1 - r, c); caixa(x1 - r, y0 + r, x1, y1 - r, c);
+    quad(x0, y0, x0 + r, y0 + r, g_disco.u0, g_disco.v0, um, vm, c);
+    quad(x1 - r, y0, x1, y0 + r, um, g_disco.v0, g_disco.u1, vm, c);
+    quad(x0, y1 - r, x0 + r, y1, g_disco.u0, vm, um, g_disco.v1, c);
+    quad(x1 - r, y1 - r, x1, y1, um, vm, g_disco.u1, g_disco.v1, c);
+}
 
-static float largTexto(const char *s, float esc) { float w = 0; for (; *s; s++) w += g_gl[(unsigned char)*s].larg * esc; return w; }
-
-static float texto(const char *s, float x, float y, float esc, const float *c, float W, float H) {
+// texto em Windows-1252 com altura px; devolve onde terminou
+static float largura(const Fonte *f, const char *s, float px) { float w = 0, e = px / f->alt; for (; *s; s++) w += f->g[(unsigned char)*s].larg * e; return w; }
+static float escreve(const Fonte *f, const char *s, float x, float y, float px, const float *c) {
+    float e = px / f->alt;
     for (; *s; s++) {
-        Glifo *g = &g_gl[(unsigned char)*s];
+        const Glifo *g = &f->g[(unsigned char)*s];
         if (g->larg <= 0) continue;
-        quad(x, y, x + g->larg * esc, y + g_altLetra * esc, g->u0, g->v0, g->u1, g->v1, c, W, H);
-        x += g->larg * esc;
+        quadG(g, x, y, x + g->larg * e, y + px, c);
+        x += g->larg * e;
     }
     return x;
 }
+// o mesmo, com texto em UTF-8 (o escrito no código)
+static float escreveU(const Fonte *f, const char *utf8, float x, float y, float px, const float *c) { char t[256]; cp1252(utf8, t, sizeof t); return escreve(f, t, x, y, px, c); }
+static float larguraU(const Fonte *f, const char *utf8, float px) { char t[256]; cp1252(utf8, t, sizeof t); return largura(f, t, px); }
+static void icone(int i, float x, float y, float px, const float *c) { const Glifo *g = &g_ic[i]; quadG(g, x, y, x + g->larg * px / g_altIcone, y + px, c); }
 
 static const float COR_VERDE[4] = { 0.64f, 0.90f, 0.21f, 1 }, COR_BRANCO[4] = { 1, 1, 1, 1 }, COR_CINZA[4] = { 0.75f, 0.75f, 0.78f, 1 },
-    COR_FUNDO[4] = { 0, 0, 0, 0.6f }, COR_ROSA[4] = { 0.96f, 0.45f, 0.71f, 1 }, COR_PAINEL[4] = { 0.06f, 0.05f, 0.09f, 0.92f },
-    COR_ESCURECE[4] = { 0, 0, 0, 0.45f }, COR_BOTAO[4] = { 1, 1, 1, 0.06f }, COR_BOTAO_FOCO[4] = { 0.96f, 0.45f, 0.71f, 0.28f },
-    COR_PRETO[4] = { 0, 0, 0, 0.9f };
+    COR_FUNDO[4] = { 0, 0, 0, 0.6f }, COR_ROSA[4] = { 0.96f, 0.45f, 0.71f, 1 }, COR_PRETO[4] = { 0, 0, 0, 0.9f },
+    // menu
+    COR_VEU[4] = { 0.02f, 0.03f, 0.05f, 0.78f }, COR_BARRA[4] = { 0.06f, 0.07f, 0.10f, 0.97f }, COR_CARTAO[4] = { 0.10f, 0.12f, 0.16f, 0.97f },
+    COR_LINHA[4] = { 1, 1, 1, 0.07f }, COR_TITULO[4] = { 0.56f, 0.63f, 0.72f, 1 }, COR_APAGADO[4] = { 0.30f, 0.33f, 0.38f, 1 },
+    COR_BOTAO[4] = { 1, 1, 1, 0.08f }, COR_BOTAO_FOCO[4] = { 1, 1, 1, 0.18f }, COR_ROSA_FRACO[4] = { 0.96f, 0.45f, 0.71f, 0.30f },
+    COR_ROSA_FOCO[4] = { 1.0f, 0.58f, 0.80f, 1 };
 
-static void montaContador(float W, float H) {
-    float esc = H / 1620.0f; if (esc < 0.4f) esc = 0.4f;
+static void montaContador(void) {
+    float px = g_H / 45.0f; if (px < 14) px = 14;
     char num[16], ms[24];
     if (g_fps > 0) sprintf_s(num, sizeof num, "%d", (int)(g_fps + 0.5f)); else strcpy_s(num, sizeof num, "--");
     if (g_ms > 0) sprintf_s(ms, sizeof ms, "  %.1f ms", g_ms); else ms[0] = 0;
-    float pad = 10 * esc, larg = largTexto(num, esc) + largTexto(" FPS", esc) + largTexto(ms, esc * 0.8f), alt = g_altLetra * esc;
-    float margem = 12 * esc;
-    float x = (opt_fpsPos & 1) ? W - margem - larg - 2 * pad : margem;
-    float y = (opt_fpsPos & 2) ? H - margem - alt - 2 * pad : margem;
-    caixa(x, y, x + larg + 2 * pad, y + alt + 2 * pad, COR_FUNDO, W, H);
-    float cx = texto(num, x + pad, y + pad, esc, COR_VERDE, W, H);
-    cx = texto(" FPS", cx, y + pad, esc, COR_BRANCO, W, H);
-    texto(ms, cx, y + pad + alt * 0.12f, esc * 0.8f, COR_CINZA, W, H);
+    float pad = px * 0.28f, larg = largura(&g_neg, num, px) + largura(&g_neg, " FPS", px) + largura(&g_neg, ms, px * 0.8f);
+    float margem = px / 3;
+    float x = (opt_fpsPos & 1) ? g_W - margem - larg - 2 * pad : margem;
+    float y = (opt_fpsPos & 2) ? g_H - g_barraBaixo - margem - px - 2 * pad : g_barraCima + margem;
+    arredondado(x, y, x + larg + 2 * pad, y + px + 2 * pad, pad, COR_FUNDO);
+    float cx = escreve(&g_neg, num, x + pad, y + pad, px, COR_VERDE);
+    cx = escreve(&g_neg, " FPS", cx, y + pad, px, COR_BRANCO);
+    escreve(&g_neg, ms, cx, y + pad + px * 0.12f, px * 0.8f, COR_CINZA);
 }
 
 static void horasTxt(int min, char *s, int tam) {
@@ -468,74 +535,142 @@ static void horasTxt(int min, char *s, int tam) {
     else sprintf_s(s, tam, "%dh %02dmin", min / 60, min % 60);
 }
 
-// um botão do menu: rótulo à esquerda, valor à direita; guardado para o mouse achar
-static void botaoMenu(int acao, const char *rotulo, const char *valor, float x, float y, float larg, float alt, float esc, float W, float H) {
+// área clicável do menu; devolve se ela está em destaque (mouse em cima, setas ou controle)
+static int registra(int acao, float x0, float y0, float x1, float y1) {
     int i = g_ov->nBot;
-    if (i >= 8) return;
+    if (i >= (int)(sizeof g_ov->bot / sizeof g_ov->bot[0])) return 0;
     float *b = g_ov->bot[i];
-    b[0] = x; b[1] = y; b[2] = x + larg; b[3] = y + alt;
+    b[0] = x0; b[1] = y0; b[2] = x1; b[3] = y1;
     g_ov->acaoBot[i] = acao; g_ov->nBot = i + 1;
-    int foco = g_ov->foco == i;
-    caixa(x, y, x + larg, y + alt, foco ? COR_BOTAO_FOCO : COR_BOTAO, W, H);
-    if (foco) caixa(x, y, x + 5 * esc, y + alt, COR_ROSA, W, H);
-    float ty = y + (alt - g_altLetra * esc * 0.85f) / 2, pad = 22 * esc;
-    char t[200];
-    cp1252(rotulo, t, sizeof t); texto(t, x + pad, ty, esc * 0.85f, COR_BRANCO, W, H);
-    if (valor) { cp1252(valor, t, sizeof t); texto(t, x + larg - pad - largTexto(t, esc * 0.85f), ty, esc * 0.85f, COR_VERDE, W, H); }
+    return g_ov->foco == i;
 }
 
-// painel do menu (Shift+F1), no meio da tela, com o jogo escurecido atrás
-static void montaMenu(float W, float H) {
-    float esc = H / 1300.0f; if (esc < 0.45f) esc = 0.45f;
-    float lh = g_altLetra * esc * 1.25f, pad = 30 * esc, larg = 820 * esc;
-    char l0[200], t[200], h1[48], h2[48];
+// botão em pílula com ícone e texto centralizados
+static void pilula(int acao, int ic, const char *utf8, float x0, float y0, float x1, float y1, int forte, float s) {
+    int foco = registra(acao, x0, y0, x1, y1);
+    arredondado(x0, y0, x1, y1, 8 * s, forte ? (foco ? COR_ROSA_FOCO : COR_ROSA) : (foco ? COR_BOTAO_FOCO : COR_BOTAO));
+    float px = 20 * s, pi = 22 * s, larg = larguraU(&g_neg, utf8, px) + (ic >= 0 ? pi + 10 * s : 0);
+    float x = (x0 + x1 - larg) / 2, cy = (y0 + y1) / 2;
+    const float *cor = forte ? COR_PRETO : COR_BRANCO;
+    if (ic >= 0) { icone(ic, x, cy - pi / 2, pi, cor); x += pi + 10 * s; }
+    escreveU(&g_neg, utf8, x, cy - px * 0.62f, px, cor);
+}
+
+// chave liga/desliga
+static void chave(int acao, int ligada, float x, float y, float s) {
+    float w = 54 * s, h = 30 * s, k = h - 8 * s;
+    int foco = registra(acao, x - 6 * s, y - 6 * s, x + w + 6 * s, y + h + 6 * s);
+    if (foco) arredondado(x - 4 * s, y - 4 * s, x + w + 4 * s, y + h + 4 * s, h, COR_ROSA_FRACO);
+    arredondado(x, y, x + w, y + h, h / 2, ligada ? COR_ROSA : COR_APAGADO);
+    float kx = ligada ? x + w - 4 * s - k : x + 4 * s;
+    quadG(&g_disco, kx, y + 4 * s, kx + k, y + 4 * s + k, COR_BRANCO);
+}
+
+// cartão com título (como os painéis do overlay da Steam)
+static void cartao(float x, float y, float w, float h, int ic, const char *titulo, float s) {
+    arredondado(x, y, x + w, y + h, 12 * s, COR_CARTAO);
+    float p = 24 * s;
+    icone(ic, x + p, y + 20 * s, 22 * s, COR_TITULO);
+    escreveU(&g_neg, titulo, x + p + 34 * s, y + 19 * s, 19 * s, COR_TITULO);
+    caixa(x + p, y + 56 * s, x + w - p, y + 56 * s + (s < 1 ? 1 : s), COR_LINHA);
+}
+
+// tecla desenhada (dica de atalho na barra de baixo)
+static float tecla(const char *t, float x, float y, float s) {
+    float px = 17 * s, w = larguraU(&g_neg, t, px) + 18 * s;
+    arredondado(x, y, x + w, y + 30 * s, 6 * s, COR_BOTAO_FOCO);
+    escreveU(&g_neg, t, x + 9 * s, y + 15 * s - px * 0.62f, px, COR_BRANCO);
+    return x + w;
+}
+
+// menu (Shift+F1) em tela cheia: barra de cima com o jogo e o relógio, cartões no meio, barra de baixo
+static void montaMenu(void) {
+    float W = g_W, H = g_H, s = H / 1080.0f;
+    if (s < 0.75f) s = 0.75f;
+    if (s * 1000 > W) s = W / 1000; // tela estreita: cabe tudo na largura
+    g_ov->nBot = 0;
+    char t[200], h1[48], h2[48];
+    caixa(0, 0, W, H, COR_VEU);
+
+    // barra de cima
+    float bt = 96 * s, m = 44 * s, bb = 84 * s;
+    g_barraCima = bt; g_barraBaixo = bb;
+    caixa(0, 0, W, bt, COR_BARRA);
+    caixa(0, bt - 2 * s, W, bt, COR_LINHA);
+    escreveU(&g_neg, "NIW GAME LAUNCHER", m, 16 * s, 15 * s, COR_ROSA);
+    const char *nome = g_nomeJogo[0] ? g_nomeJogo : "Jogo";
+    escreve(&g_neg, nome, m, 38 * s, 38 * s, COR_BRANCO);
+    SYSTEMTIME st; GetLocalTime(&st);
+    sprintf_s(t, sizeof t, "%02d:%02d", st.wHour, st.wMinute);
+    escreve(&g_neg, t, W - m - largura(&g_neg, t, 40 * s), 12 * s, 40 * s, COR_BRANCO);
     int sessao = g_inicioSessao ? (int)((GetTickCount64() - g_inicioSessao) / 60000) : 0;
     horasTxt(sessao, h1, sizeof h1); horasTxt(g_minutosAntes + sessao, h2, sizeof h2);
-    SYSTEMTIME st; GetLocalTime(&st);
-    sprintf_s(t, sizeof t, "Sessão: %s     Total: %s     %02d:%02d", h1, h2, st.wHour, st.wMinute); cp1252(t, l0, 200);
-    const char *nome = g_nomeJogo[0] ? g_nomeJogo : "Jogo";
-    float precisa = largTexto(nome, esc * 1.1f) + 2 * pad;
-    if (precisa > larg) larg = precisa < W * 0.9f ? precisa : W * 0.9f; // nome comprido: painel mais largo
-    int temMsg = g_msgMenu[0] && GetTickCount64() - g_msgQuando < 8000;
-    float altBot = lh * 1.55f, vao = 8 * esc;
-    float altPainel = pad * 2 + lh * 3.6f + 4 * (altBot + vao) + lh * (temMsg ? 2.1f : 1.0f);
-    float x = (W - larg) / 2, y = (H - altPainel) / 2;
-    caixa(0, 0, W, H, COR_ESCURECE, W, H);
-    caixa(x, y, x + larg, y + altPainel, COR_PAINEL, W, H);
-    caixa(x, y, x + larg, y + 4 * esc, COR_ROSA, W, H);
-    float cy = y + pad;
-    texto("Niw Game Launcher", x + pad, cy, esc * 0.7f, COR_ROSA, W, H); cy += lh * 0.8f;
-    texto(nome, x + pad, cy, esc * 1.1f, COR_BRANCO, W, H); cy += lh * 1.45f;
-    texto(l0, x + pad, cy, esc * 0.8f, COR_CINZA, W, H); cy += lh * 1.35f;
-    static const char *cantos[4] = { "superior esquerdo", "superior direito", "inferior esquerdo", "inferior direito" };
-    g_ov->nBot = 0;
-    float bx = x + pad, bl = larg - 2 * pad;
-    botaoMenu(A_FPS, "Contador de FPS", g_fpsVisivel ? "ligado" : "desligado", bx, cy, bl, altBot, esc, W, H); cy += altBot + vao;
-    botaoMenu(A_POS, "Posição do contador", cantos[opt_fpsPos & 3], bx, cy, bl, altBot, esc, W, H); cy += altBot + vao;
-    botaoMenu(A_BACKUP, "Fazer backup do save agora", NULL, bx, cy, bl, altBot, esc, W, H); cy += altBot + vao;
-    botaoMenu(A_FECHAR, "Voltar ao jogo", NULL, bx, cy, bl, altBot, esc, W, H); cy += altBot + vao;
-    if (temMsg) { texto(g_msgMenu, x + pad, cy + lh * 0.15f, esc * 0.8f, COR_VERDE, W, H); cy += lh * 1.1f; }
-    cp1252("Shift+F1 abre e fecha  ·  Esc fecha  ·  mouse, setas ou controle", t, sizeof t);
-    texto(t, x + pad, cy + lh * 0.1f, esc * 0.62f, COR_CINZA, W, H);
+    sprintf_s(t, sizeof t, "Nesta sessão: %s   ·   Total: %s", h1, h2);
+    escreveU(&g_reg, t, W - m - larguraU(&g_reg, t, 19 * s), 58 * s, 19 * s, COR_TITULO);
+
+    // cartões
+    float cw = 440 * s, ch = 340 * s, vao = 28 * s;
+    float x0 = (W - 2 * cw - vao) / 2, y0 = bt + (H - bt - bb - ch) / 2, p = 24 * s;
+    // desempenho: FPS agora, chave do contador e o canto dele
+    cartao(x0, y0, cw, ch, IC_FPS, "DESEMPENHO", s);
+    if (g_fps > 0) sprintf_s(t, sizeof t, "%d", (int)(g_fps + 0.5f)); else strcpy_s(t, sizeof t, "--");
+    float fx = escreve(&g_neg, t, x0 + p, y0 + 72 * s, 64 * s, COR_VERDE);
+    escreve(&g_neg, " FPS", fx, y0 + 98 * s, 30 * s, COR_BRANCO);
+    if (g_ms > 0) { sprintf_s(t, sizeof t, "%.1f ms por quadro", g_ms); escreve(&g_reg, t, x0 + p, y0 + 142 * s, 18 * s, COR_TITULO); }
+    float ly = y0 + 196 * s;
+    escreveU(&g_reg, "Mostrar o FPS na tela", x0 + p, ly + 2 * s, 21 * s, COR_BRANCO);
+    chave(A_FPS, g_fpsVisivel, x0 + cw - p - 54 * s, ly, s);
+    ly += 66 * s;
+    escreveU(&g_reg, "Canto do contador", x0 + p, ly + 6 * s, 21 * s, COR_BRANCO);
+    for (int k = 0; k < 4; k++) {
+        // telinha com o canto marcado
+        float mw = 44 * s, mh = 30 * s, mx = x0 + cw - p - (4 - k) * mw - (3 - k) * 8 * s, my = ly;
+        int sel = opt_fpsPos == k, foco = registra(A_CANTO0 + k, mx - 3 * s, my - 3 * s, mx + mw + 3 * s, my + mh + 3 * s);
+        arredondado(mx, my, mx + mw, my + mh, 5 * s, sel ? COR_ROSA_FRACO : foco ? COR_BOTAO_FOCO : COR_BOTAO);
+        float dw = 14 * s, dh = 8 * s, dx = (k & 1) ? mx + mw - 5 * s - dw : mx + 5 * s, dy = (k & 2) ? my + mh - 5 * s - dh : my + 5 * s;
+        arredondado(dx, dy, dx + dw, dy + dh, 2 * s, sel ? COR_ROSA : COR_TITULO);
+    }
+
+    // save: backup na hora
+    float x1 = x0 + cw + vao;
+    cartao(x1, y0, cw, ch, IC_NUVEM, "SAVE NA NUVEM", s);
+    escreveU(&g_reg, "Faz o backup do save agora e envia", x1 + p, y0 + 80 * s, 20 * s, COR_BRANCO);
+    escreveU(&g_reg, "para o Google Drive e o servidor.", x1 + p, y0 + 108 * s, 20 * s, COR_BRANCO);
+    pilula(A_BACKUP, IC_ENVIAR, "Fazer backup agora", x1 + p, y0 + 176 * s, x1 + cw - p, y0 + 230 * s, 1, s);
+    if (g_msgMenu[0] && GetTickCount64() - g_msgQuando < 10000) {
+        float px = 18 * s, cabe = cw - 2 * p, l = largura(&g_reg, g_msgMenu, px);
+        if (l > cabe) px *= cabe / l;
+        escreve(&g_reg, g_msgMenu, x1 + p, y0 + 262 * s, px, COR_VERDE);
+    }
+
+    // barra de baixo: atalhos e voltar ao jogo
+    caixa(0, H - bb, W, H, COR_BARRA);
+    caixa(0, H - bb, W, H - bb + 2 * s, COR_LINHA);
+    float ty = H - bb + 27 * s, tx = m;
+    tx = tecla("Shift", tx, ty, s); tx = escreveU(&g_reg, " + ", tx, ty + 4 * s, 18 * s, COR_TITULO);
+    tx = tecla("F1", tx, ty, s); tx = escreveU(&g_reg, "  ou  ", tx, ty + 4 * s, 18 * s, COR_TITULO);
+    tx = tecla("Esc", tx, ty, s); escreveU(&g_reg, "  fecha o menu", tx, ty + 4 * s, 18 * s, COR_TITULO);
+    pilula(A_FECHAR, IC_VOLTAR, "Voltar ao jogo", W - m - 250 * s, H - bb + 16 * s, W - m, H - 16 * s, 0, s);
 }
 
 // cursor do menu (o do Windows fica escondido: em tela cheia exclusiva ele nem sempre aparece)
-static void montaCursor(float W, float H) {
+static void montaCursor(void) {
     if (!g_ov->mouseVisivel) return;
-    float e = H / 1080.0f * 0.85f; if (e < 0.5f) e = 0.5f;
+    float e = g_H / 1080.0f * 0.85f; if (e < 0.5f) e = 0.5f;
     float x = g_ov->mx - 3 * e, y = g_ov->my - 3 * e;
-    Glifo *c = &g_gl[1], *m = &g_gl[2];
-    quad(x, y, x + CURSOR_W * e, y + CURSOR_H * e, c->u0, c->v0, c->u1, c->v1, COR_PRETO, W, H);
-    quad(x, y, x + CURSOR_W * e, y + CURSOR_H * e, m->u0, m->v0, m->u1, m->v1, COR_BRANCO, W, H);
+    quadG(&g_seta[0], x, y, x + CURSOR_W * e, y + CURSOR_H * e, COR_PRETO);
+    quadG(&g_seta[1], x, y, x + CURSOR_W * e, y + CURSOR_H * e, COR_BRANCO);
 }
 
 // monta em g_v (coordenadas -1..1) tudo o que o overlay mostra para uma tela W x H (igual em todas as APIs)
 static void montaOverlay(float W, float H) {
     g_nv = 0;
+    g_W = W; g_H = H;
     g_ov->W = W; g_ov->H = H;
-    if (g_menuAberto) montaMenu(W, H);
-    if (g_fpsVisivel) montaContador(W, H);
-    if (g_menuAberto) montaCursor(W, H);
+    g_barraCima = g_barraBaixo = 0;
+    if (g_menuAberto) montaMenu();
+    if (g_fpsVisivel) montaContador();
+    if (g_menuAberto) montaCursor();
 }
 
 // algo para desenhar neste quadro?

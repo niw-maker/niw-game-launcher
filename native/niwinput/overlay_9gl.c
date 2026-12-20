@@ -117,7 +117,7 @@ static int instala9(void **vt) {
 static HRESULT STDMETHODCALLTYPE n_Present9(IDirect3DDevice9 *dev, const RECT *a, const RECT *b, HWND w, const RGNDATA *r) {
     int fora = !TlsGetValue(g_tlsDentro);
     if (fora) {
-        contaQuadro(); confereAtalho();
+        g_ultimoGL9 = GetTickCount(); contaQuadro(); confereAtalho();
         if (overlayVisivel() && g_falhas < 3) {
             __try { desenha9(dev); }
             __except (EXCEPTION_EXECUTE_HANDLER) { g_falhas = 99; logf_("overlay: erro ao desenhar no Direct3D 9 (0x%08lX); overlay desligado neste jogo", GetExceptionCode()); }
@@ -309,7 +309,7 @@ static void desenhaGL(HDC dc) {
 
 static void antesDoQuadroGL(HDC dc) {
     if (TlsGetValue(g_tlsDentro)) return; // SwapBuffers chama wglSwapBuffers por dentro: conta uma vez
-    contaQuadro(); confereAtalho();
+    g_ultimoGL9 = GetTickCount(); contaQuadro(); confereAtalho();
     if (!overlayVisivel() || g_falhas >= 3) return;
     __try { desenhaGL(dc); }
     __except (EXCEPTION_EXECUTE_HANDLER) { g_falhas = 99; logf_("overlay: erro ao desenhar no OpenGL (0x%08lX); overlay desligado neste jogo", GetExceptionCode()); }

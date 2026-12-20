@@ -2,6 +2,15 @@ LIMITAÇÕES DO NIW GAME LAUNCHER (o que ainda não funciona ou tem ressalva)
 Atualizado pelo Claude a cada rodada. Mais recente em cima.
 
 ============================================================
+v0.21.1 — Visual novo do menu, no estilo do overlay da Steam (20/12/2026)
+============================================================
+- Tela inteira: barra de cima (jogo, tempo, relógio), cartões "Desempenho" e "Save na nuvem", barra de baixo.
+- Os ícones vêm das fontes de ícones do Windows (Segoe Fluent Icons no 11, Segoe MDL2 Assets no 10). Num
+  Windows sem nenhuma das duas (muito raro), os ícones aparecem como quadradinhos.
+- Corrigido: em placas que apresentam o OpenGL por uma troca de quadros DXGI interna (visto nesta máquina),
+  a DLL tentava desenhar também na DXGI, falhava e desligava o overlay do OpenGL.
+
+============================================================
 v0.21.0 — Menu do overlay com mouse, como o da Steam (20/12/2026)
 ============================================================
 RESOLVIDO da v0.20.0: o menu agora tem cursor próprio e botões clicáveis (também setas/Enter e controle:

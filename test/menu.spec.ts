@@ -77,7 +77,7 @@ describe('menu do overlay (Shift+F1)', () => {
       const log = join(TMP, 'log.txt');
       const saida = await new Promise<string>((ok) => {
         const p = spawn(join(RES, 'x64', 'niwinput-iniciar.exe'), ['--esperar', '--', teste!, '11', '4'], {
-          env: { ...process.env, NIWINPUT_LOG: log, NIWINPUT_FPS: '1', NIWINPUT_CONTROLE: controle, NIWINPUT_MENU: '1', NIWINPUT_TESTE_CLIQUE: '1', NIWGL_TESTE_ENTRADA: '1', NIWINPUT_ID: '7', NIWINPUT_JOGO: 'Teste', NIWINPUT_CANO: nome, NIWINPUT_OVERLAY_FOTO: join(TMP, 'mouse.bmp') },
+          env: { ...process.env, NIWINPUT_LOG: log, NIWINPUT_FPS: '1', NIWINPUT_CONTROLE: controle, NIWINPUT_MENU: '1', NIWINPUT_TESTE_CLIQUE: '2', NIWGL_TESTE_ENTRADA: '1', NIWINPUT_ID: '7', NIWINPUT_JOGO: 'Teste', NIWINPUT_CANO: nome, NIWINPUT_OVERLAY_FOTO: join(TMP, 'mouse.bmp') },
         });
         let o = '';
         p.stdout.on('data', (d) => { o += d.toString(); });
@@ -86,7 +86,7 @@ describe('menu do overlay (Shift+F1)', () => {
       // o pedido "pos" sai numa thread do jogo: dá um instante para chegar
       for (let i = 0; i < 20 && !posicoes.length; i++) await new Promise((r) => setTimeout(r, 100));
       srv.close();
-      // botão 1 = "Posição do contador": o contador vai para o canto superior direito e o launcher guarda
+      // botão 2 = canto superior direito (0 é a chave do FPS, 1..4 os cantos): o contador vai para lá e o launcher guarda
       expect(readFileSync(log, 'utf8')).toContain('contador de FPS no canto 1');
       expect(posicoes).toEqual([1]);
       // tudo o que o jogo usa para ler teclado, mouse e controle passa pelo Niw Input
