@@ -159,7 +159,7 @@ export function OverlayConfigUi() {
     <section>
       <h2>Overlay nos jogos — contador de FPS e menu</h2>
       <p className="muted small">
-        O launcher desenha o FPS dentro do próprio jogo, então aparece também em tela cheia exclusiva. <b>Shift+F1</b> abre o menu dentro do jogo: tempo da sessão, horas totais, relógio, ligar/desligar o FPS (tecla 1) e fazer backup do save na hora (tecla 2); Esc fecha. Durante o jogo, <b>Shift+F2</b> mostra
+        O launcher desenha o FPS dentro do próprio jogo, então aparece também em tela cheia exclusiva. <b>Shift+F1</b> abre o menu dentro do jogo (mouse, setas ou controle): tempo da sessão, horas totais, relógio, FPS e o canto dele, backup do save na hora e o <b>upscale com IA</b>: o launcher deixa o jogo em janela numa resolução menor e mostra a imagem aumentada pela IA da placa NVIDIA (ou por um aumento comum nas outras placas), em tela cheia. Esc fecha. Durante o jogo, <b>Shift+F2</b> mostra
         ou esconde o contador. Funciona em janela, sem borda (borderless) e tela cheia, em DirectX 9, 10, 11, 12, OpenGL e Vulkan.
         Vale para os jogos da biblioteca abertos pelo launcher e também pela Steam ou por atalho: com o launcher aberto (pode estar na
         bandeja), ele entra no jogo alguns segundos depois que o jogo abre, como o RivaTuner. Por segurança ficam de fora jogos com

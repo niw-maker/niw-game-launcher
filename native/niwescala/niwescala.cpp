@@ -9,7 +9,10 @@
 //   comum — aumento comum do processador de vídeo (qualquer placa).
 //
 // Uso: niwescala.exe --pid <pid> | --hwnd <janela>  [--modo ia|comum] [--log arquivo]
-//      testes: [--saida x,y,larg,alt] [--foto arquivo.png] [--segundos N]
+//      testes: [--saida x,y,larg,alt] [--foto arquivo.png] [--segundos N] [--cursor-teste x,y]
+// Mouse: com o jogo na frente, o cursor de verdade fica preso na área do jogo (que está pequena, por baixo) e
+// escondido; o Niw Escala desenha o cursor na posição correspondente da imagem aumentada. Fora do jogo
+// (Alt+Tab), a imagem aumentada some e o cursor volta ao normal. Para parar: evento Local\NiwEscalaParar-<pid>.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -17,9 +20,13 @@
 #include <dxgi1_2.h>
 #include <dwmapi.h>
 #include <wincodec.h>
+#include <d3dcompiler.h>
+#include <magnification.h>
 #include <cstdio>
 #include <cstdarg>
 #include <string>
+#include <vector>
+#include <algorithm>
 #include <winrt/base.h>
 #include <winrt/windows.foundation.h>
 #include <winrt/windows.graphics.capture.h>
@@ -33,6 +40,9 @@
 #pragma comment(lib, "windowsapp.lib")
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "d3dcompiler.lib")
+#pragma comment(lib, "magnification.lib")
+#pragma comment(lib, "gdi32.lib")
 
 namespace wgc = winrt::Windows::Graphics::Capture;
 namespace wd3d = winrt::Windows::Graphics::DirectX::Direct3D11;
@@ -147,11 +157,105 @@ static bool preparaEscala(Escala &e, ID3D11Device *dev, ID3D11Texture2D *ent, ID
     return true;
 }
 
+// ---------------------------------------------------------------- cursor
+// cursor do Windows virando textura (alfa tirado desenhando sobre preto e sobre branco: vale para todo tipo de cursor)
+struct CursorTex { HCURSOR h = nullptr; winrt::com_ptr<ID3D11ShaderResourceView> srv; int w = 0, alt = 0, hx = 0, hy = 0; };
+static bool fazCursor(ID3D11Device *dev, HCURSOR hc, CursorTex &c) {
+    ICONINFO ii; if (!GetIconInfo(hc, &ii)) return false;
+    BITMAP bm = {}; GetObjectW(ii.hbmColor ? ii.hbmColor : ii.hbmMask, sizeof bm, &bm);
+    int w = bm.bmWidth, h = ii.hbmColor ? bm.bmHeight : bm.bmHeight / 2;
+    c.hx = ii.xHotspot; c.hy = ii.yHotspot;
+    if (ii.hbmColor) DeleteObject(ii.hbmColor);
+    if (ii.hbmMask) DeleteObject(ii.hbmMask);
+    if (w <= 0 || h <= 0 || w > 256 || h > 256) return false;
+    BITMAPINFO bi = {}; bi.bmiHeader.biSize = sizeof bi.bmiHeader; bi.bmiHeader.biWidth = w; bi.bmiHeader.biHeight = -h; bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32;
+    HDC dc = CreateCompatibleDC(nullptr); void *pp[2]; HBITMAP b[2];
+    for (int k = 0; k < 2; k++) {
+        b[k] = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &pp[k], nullptr, 0);
+        HGDIOBJ v = SelectObject(dc, b[k]);
+        memset(pp[k], k ? 255 : 0, w * h * 4);
+        DrawIconEx(dc, 0, 0, hc, w, h, 0, nullptr, DI_NORMAL);
+        GdiFlush(); SelectObject(dc, v);
+    }
+    std::vector<BYTE> px(w * h * 4);
+    const BYTE *preto = (const BYTE *)pp[0], *branco = (const BYTE *)pp[1];
+    for (int i = 0; i < w * h; i++) {
+        int a = 255 - ((int)branco[i * 4 + 1] - (int)preto[i * 4 + 1]);
+        a = a < 0 ? 0 : a > 255 ? 255 : a;
+        // cor já multiplicada pelo alfa (é a cor sobre o preto)
+        for (int k = 0; k < 3; k++) px[i * 4 + k] = (BYTE)std::min<int>(preto[i * 4 + k], a);
+        px[i * 4 + 3] = (BYTE)a;
+    }
+    DeleteObject(b[0]); DeleteObject(b[1]); DeleteDC(dc);
+    D3D11_TEXTURE2D_DESC td = {}; td.Width = w; td.Height = h; td.MipLevels = 1; td.ArraySize = 1; td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    td.SampleDesc.Count = 1; td.BindFlags = D3D11_BIND_SHADER_RESOURCE; td.Usage = D3D11_USAGE_IMMUTABLE;
+    D3D11_SUBRESOURCE_DATA sd = { px.data(), (UINT)w * 4, 0 };
+    winrt::com_ptr<ID3D11Texture2D> tex;
+    if (FAILED(dev->CreateTexture2D(&td, &sd, tex.put()))) return false;
+    c.srv = nullptr;
+    if (FAILED(dev->CreateShaderResourceView(tex.get(), nullptr, c.srv.put()))) return false;
+    c.h = hc; c.w = w; c.alt = h;
+    return true;
+}
+
+// desenho de um retângulo com textura por cima da imagem (o cursor)
+static const char SHADER[] =
+    "cbuffer c : register(b0) { float4 r; };\n"
+    "struct P { float4 p : SV_Position; float2 t : TEXCOORD; };\n"
+    "P vs(uint i : SV_VertexID) { float2 u = float2(i & 1, i >> 1); P o; o.p = float4(lerp(r.x, r.z, u.x), lerp(r.y, r.w, u.y), 0, 1); o.t = u; return o; }\n"
+    "Texture2D tx : register(t0); SamplerState sm : register(s0);\n"
+    "float4 ps(P i) : SV_Target { return tx.Sample(sm, i.t); }\n";
+struct Desenho {
+    winrt::com_ptr<ID3D11VertexShader> vs; winrt::com_ptr<ID3D11PixelShader> ps; winrt::com_ptr<ID3D11Buffer> cb;
+    winrt::com_ptr<ID3D11BlendState> mistura; winrt::com_ptr<ID3D11SamplerState> amostra; winrt::com_ptr<ID3D11RenderTargetView> rtv;
+};
+static bool preparaDesenho(ID3D11Device *dev, ID3D11Texture2D *bb, Desenho &d) {
+    winrt::com_ptr<ID3DBlob> bvs, bps;
+    if (FAILED(D3DCompile(SHADER, sizeof SHADER - 1, "niw", nullptr, nullptr, "vs", "vs_4_0", 0, 0, bvs.put(), nullptr)) ||
+        FAILED(D3DCompile(SHADER, sizeof SHADER - 1, "niw", nullptr, nullptr, "ps", "ps_4_0", 0, 0, bps.put(), nullptr))) return false;
+    dev->CreateVertexShader(bvs->GetBufferPointer(), bvs->GetBufferSize(), nullptr, d.vs.put());
+    dev->CreatePixelShader(bps->GetBufferPointer(), bps->GetBufferSize(), nullptr, d.ps.put());
+    D3D11_BUFFER_DESC bd = {}; bd.ByteWidth = 16; bd.Usage = D3D11_USAGE_DEFAULT; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    dev->CreateBuffer(&bd, nullptr, d.cb.put());
+    D3D11_BLEND_DESC bl = {}; auto &rt = bl.RenderTarget[0];
+    rt.BlendEnable = TRUE; rt.SrcBlend = D3D11_BLEND_ONE; rt.DestBlend = D3D11_BLEND_INV_SRC_ALPHA; rt.BlendOp = D3D11_BLEND_OP_ADD;
+    rt.SrcBlendAlpha = D3D11_BLEND_ONE; rt.DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA; rt.BlendOpAlpha = D3D11_BLEND_OP_ADD; rt.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+    dev->CreateBlendState(&bl, d.mistura.put());
+    D3D11_SAMPLER_DESC sm = {}; sm.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR; sm.AddressU = sm.AddressV = sm.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP; sm.MaxLOD = D3D11_FLOAT32_MAX;
+    dev->CreateSamplerState(&sm, d.amostra.put());
+    return SUCCEEDED(dev->CreateRenderTargetView(bb, nullptr, d.rtv.put()));
+}
+static void desenhaCursor(ID3D11DeviceContext *ctx, Desenho &d, CursorTex &c, float x, float y, UINT sw, UINT sh) {
+    float x0 = x - c.hx, y0 = y - c.hy;
+    float r[4] = { x0 / sw * 2 - 1, 1 - y0 / sh * 2, (x0 + c.w) / sw * 2 - 1, 1 - (y0 + c.alt) / sh * 2 };
+    ctx->UpdateSubresource(d.cb.get(), 0, nullptr, r, 0, 0);
+    D3D11_VIEWPORT vp = { 0, 0, (float)sw, (float)sh, 0, 1 };
+    ID3D11RenderTargetView *rtv = d.rtv.get(); ID3D11Buffer *cb = d.cb.get(); ID3D11ShaderResourceView *srv = c.srv.get(); ID3D11SamplerState *sm = d.amostra.get();
+    ctx->OMSetRenderTargets(1, &rtv, nullptr); ctx->OMSetBlendState(d.mistura.get(), nullptr, 0xFFFFFFFF);
+    ctx->RSSetViewports(1, &vp); ctx->IASetInputLayout(nullptr); ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+    ctx->VSSetShader(d.vs.get(), nullptr, 0); ctx->VSSetConstantBuffers(0, 1, &cb);
+    ctx->PSSetShader(d.ps.get(), nullptr, 0); ctx->PSSetShaderResources(0, 1, &srv); ctx->PSSetSamplers(0, 1, &sm);
+    ctx->Draw(4, 0);
+    ID3D11RenderTargetView *nada = nullptr; ctx->OMSetRenderTargets(1, &nada, nullptr);
+}
+
+// o cursor de verdade é escondido e preso enquanto a imagem aumentada está na tela; sempre devolvido ao sair
+static bool g_cursorEscondido, g_cursorPreso;
+static void soltaCursor() {
+    if (g_cursorEscondido) { MagShowSystemCursor(TRUE); g_cursorEscondido = false; }
+    if (g_cursorPreso) { ClipCursor(nullptr); g_cursorPreso = false; }
+}
+static LONG WINAPI aoTravar(EXCEPTION_POINTERS *) { soltaCursor(); return EXCEPTION_CONTINUE_SEARCH; }
+static BOOL WINAPI aoFechar(DWORD) { soltaCursor(); return FALSE; }
+
 // ---------------------------------------------------------------- principal
 int wmain(int argc, wchar_t **argv) {
     winrt::init_apartment(winrt::apartment_type::multi_threaded);
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     DWORD pid = 0; HWND jogo = nullptr; std::wstring modo = L"ia", foto; RECT saidaTeste = {}; bool temSaida = false; int segundos = 0;
+    POINT cursorTeste = { -1, -1 };
+    // --restaura: devolve o cursor do sistema (usado pelo launcher se o Niw Escala fechar de um jeito errado)
+    if (argc > 1 && !wcscmp(argv[1], L"--restaura")) { MagInitialize(); MagShowSystemCursor(TRUE); ClipCursor(nullptr); MagUninitialize(); return 0; }
     for (int i = 1; i < argc; i++) {
         std::wstring a = argv[i]; const wchar_t *v = i + 1 < argc ? argv[i + 1] : L"";
         if (a == L"--pid") { pid = wcstoul(v, nullptr, 10); i++; }
@@ -160,6 +264,7 @@ int wmain(int argc, wchar_t **argv) {
         else if (a == L"--log") { _wfopen_s(&g_log, v, L"ab"); i++; }
         else if (a == L"--foto") { foto = v; i++; }
         else if (a == L"--segundos") { segundos = _wtoi(v); i++; }
+        else if (a == L"--cursor-teste") { swscanf_s(v, L"%ld,%ld", &cursorTeste.x, &cursorTeste.y); i++; }
         else if (a == L"--saida") { int x, y, w, h; if (swscanf_s(v, L"%d,%d,%d,%d", &x, &y, &w, &h) == 4) { saidaTeste = { x, y, x + w, y + h }; temSaida = true; } i++; }
     }
     // a janela do jogo pode demorar a aparecer
@@ -169,6 +274,21 @@ int wmain(int argc, wchar_t **argv) {
         else Sleep(500);
     }
     if (!jogo || !IsWindow(jogo)) { logf_("janela do jogo não encontrada"); return 2; }
+    if (!pid) GetWindowThreadProcessId(jogo, &pid);
+    wchar_t nomeEv[64]; swprintf_s(nomeEv, L"Local\\NiwEscalaParar-%lu", pid);
+    HANDLE parar = CreateEventW(nullptr, TRUE, FALSE, nomeEv);
+    // aberto pelo launcher com a entrada ligada a ele: quando o launcher fecha a entrada (ou cai), para
+    if (GetFileType(GetStdHandle(STD_INPUT_HANDLE)) == FILE_TYPE_PIPE) {
+        HANDLE t = CreateThread(nullptr, 0, [](LPVOID ev) -> DWORD {
+            char b[64]; DWORD n;
+            while (ReadFile(GetStdHandle(STD_INPUT_HANDLE), b, sizeof b, &n, nullptr) && n) {}
+            SetEvent((HANDLE)ev); return 0;
+        }, parar, 0, nullptr);
+        if (t) CloseHandle(t);
+    }
+    // nos testes (--saida) o mouse de verdade nunca é tocado
+    bool mexeMouse = !temSaida;
+    if (mexeMouse) { MagInitialize(); SetUnhandledExceptionFilter(aoTravar); SetConsoleCtrlHandler(aoFechar, TRUE); atexit(soltaCursor); }
 
     // placa: a da NVIDIA para a IA; senão a padrão
     winrt::com_ptr<IDXGIFactory1> fab; CreateDXGIFactory1(IID_PPV_ARGS(fab.put()));
@@ -217,11 +337,26 @@ int wmain(int argc, wchar_t **argv) {
     Escala e; e.ia = modo == L"ia";
     dev.as(e.vd); ctx.as(e.vc);
     winrt::com_ptr<ID3D11Texture2D> ent; // área da janela do jogo, sem as bordas
+    Desenho des; bool temDesenho = preparaDesenho(dev.get(), bb.get(), des);
+    CursorTex cur; RECT dest = {}; double kEsc = 1; bool visivel = true;
     ULONGLONG inicio = GetTickCount64(); int quadros = 0; bool fotoFeita = false;
     ULONGLONG ultimoResumo = inicio; int quadrosResumo = 0;
     for (;;) {
         MSG msg; while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
         if (!IsWindow(jogo)) { logf_("o jogo fechou"); break; }
+        if (WaitForSingleObject(parar, 0) == WAIT_OBJECT_0) { logf_("parado pelo launcher"); break; }
+        // só aparece com o jogo na frente (Alt+Tab para outra coisa: some e devolve o mouse)
+        if (mexeMouse) {
+            DWORD fp = 0; GetWindowThreadProcessId(GetForegroundWindow(), &fp);
+            bool frente = fp == pid;
+            if (frente != visivel) {
+                visivel = frente;
+                if (frente) { ShowWindow(saida, SW_SHOWNOACTIVATE); SetWindowPos(saida, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
+                else { ShowWindow(saida, SW_HIDE); soltaCursor(); }
+                logf_("jogo %s", frente ? "na frente: imagem aumentada" : "fora da frente: imagem aumentada escondida");
+            }
+            if (!visivel) { Sleep(50); continue; }
+        }
         if (segundos && GetTickCount64() - inicio > (ULONGLONG)segundos * 1000) break;
         // sem quadro novo (imagem parada): mostra o último de novo, para a tela não ficar sem atualizar
         wgc::Direct3D11CaptureFrame q{ nullptr };
@@ -251,7 +386,7 @@ int wmain(int argc, wchar_t **argv) {
             // mantém a proporção do jogo dentro da tela (faixas pretas no que sobrar)
             double k = std::min((double)sw / ew, (double)sh / eh);
             LONG dw = (LONG)(ew * k + 0.5), dh = (LONG)(eh * k + 0.5);
-            RECT dest = { (LONG)(sw - dw) / 2, (LONG)(sh - dh) / 2, (LONG)(sw - dw) / 2 + dw, (LONG)(sh - dh) / 2 + dh };
+            dest = { (LONG)(sw - dw) / 2, (LONG)(sh - dh) / 2, (LONG)(sw - dw) / 2 + dw, (LONG)(sh - dh) / 2 + dh }; kEsc = k;
             if (!preparaEscala(e, dev.get(), ent.get(), bb.get(), ew, eh, sw, sh, dest)) { logf_("o processador de vídeo recusou %ux%u -> %ux%u", ew, eh, sw, sh); return 6; }
             logf_("jogo %ux%u aumentado para %ldx%ld (%.2fx)", ew, eh, dw, dh, k);
         }
@@ -261,6 +396,23 @@ int wmain(int argc, wchar_t **argv) {
         }
         D3D11_VIDEO_PROCESSOR_STREAM st = {}; st.Enable = TRUE; st.pInputSurface = e.vi.get();
         e.vc->VideoProcessorBlt(e.vp.get(), e.vo.get(), quadros, 1, &st);
+        // cursor: posição dentro do jogo levada para a imagem aumentada
+        if (temDesenho && ent) {
+            POINT o = { 0, 0 }; ClientToScreen(jogo, &o);
+            RECT cli; GetClientRect(jogo, &cli);
+            CURSORINFO ci = { sizeof ci }; bool mostra = false; POINT pt = {};
+            if (!mexeMouse && cursorTeste.x >= 0) { ci.hCursor = LoadCursorW(nullptr, (LPCWSTR)IDC_ARROW); pt = { o.x + cursorTeste.x, o.y + cursorTeste.y }; mostra = true; }
+            else if (mexeMouse && GetCursorInfo(&ci) && (ci.flags & CURSOR_SHOWING) && ci.hCursor) {
+                pt = ci.ptScreenPos; mostra = true;
+                // prende na área do jogo (se o jogo já não prendeu numa área menor dentro dela)
+                RECT area = { o.x, o.y, o.x + cli.right, o.y + cli.bottom }, atual;
+                GetClipCursor(&atual);
+                if (atual.left < area.left || atual.top < area.top || atual.right > area.right || atual.bottom > area.bottom) { ClipCursor(&area); g_cursorPreso = true; }
+                if (!g_cursorEscondido && MagShowSystemCursor(FALSE)) g_cursorEscondido = true;
+            }
+            if (mostra && (cur.h == ci.hCursor || fazCursor(dev.get(), ci.hCursor, cur)))
+                desenhaCursor(ctx.get(), des, cur, (float)(dest.left + (pt.x - o.x) * kEsc), (float)(dest.top + (pt.y - o.y) * kEsc), sw, sh);
+        }
         quadros++; quadrosResumo++;
         // a IA leva alguns quadros para entrar
         if (!foto.empty() && !fotoFeita && quadros >= 60) { salvaPng(dev.get(), ctx.get(), bb.get(), foto.c_str()); fotoFeita = true; }
@@ -270,6 +422,7 @@ int wmain(int argc, wchar_t **argv) {
             ultimoResumo = GetTickCount64(); quadrosResumo = 0;
         }
     }
+    soltaCursor();
     sessao.Close(); pool.Close();
     DestroyWindow(saida);
     logf_("fim (%d quadros)", quadros);

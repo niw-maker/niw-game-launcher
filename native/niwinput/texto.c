@@ -19,6 +19,8 @@ typedef struct {
     int nBot; float bot[12][4]; int acaoBot[12];
     // o que é devolvido ao jogo quando o menu fecha
     HWND janela; POINT posAntes; RECT clipJogo; int temClip; HCURSOR cursorJogo; int cursorTrocado;
+    // upscale com IA (Niw Escala): ligado, fator (0 = 1,5x, 1 = 2x) e a situação para mostrar no menu
+    volatile LONG escala; int escalaFator; char escalaMsg[240]; int escalaMsgCor; // cor: 0 normal, 1 aviso
 } EstadoOv;
 static EstadoOv g_ovLocal;
 static EstadoOv *g_ov = &g_ovLocal;
@@ -40,7 +42,7 @@ static int g_abrirNoInicio, g_testeClique = -1, g_mouseFixo; // testes: NIWINPUT
 static DWORD WINAPI pedeBackup(LPVOID p);
 static void abreMenu(HWND w);
 
-enum { A_FPS, A_BACKUP, A_FECHAR, A_CANTO0 }; // A_CANTO0..+3: canto do contador (0 sup. esq., 1 sup. dir., 2 inf. esq., 3 inf. dir.)
+enum { A_FPS, A_BACKUP, A_FECHAR, A_ESCALA, A_FATOR0, A_FATOR1, A_CANTO0 }; // A_CANTO0..+3: canto do contador (0 sup. esq., 1 sup. dir., 2 inf. esq., 3 inf. dir.)
 
 // texto em UTF-8 escrito no código (comentários e mensagens) para as letras do atlas
 static void cp1252(const char *utf8, char *saida, int tam) {
@@ -184,8 +186,11 @@ static int clipDeVerdade(const RECT *c) {
 
 #ifdef NIW_DLL
 static void menuMudou(int aberto); // entrada.c: DirectInput e companhia
+static void escalaLiga(int liga);    // escala.c: tira o jogo da tela cheia, diminui a janela e chama o Niw Escala
 #else
 static void menuMudou(int aberto) { (void)aberto; }
+// camada Vulkan sem a niwinput.dll no jogo: quem muda a janela e chama o Niw Escala é a DLL
+static void escalaLiga(int liga) { (void)liga; cp1252("O upscale precisa do Niw Input no jogo: abra o jogo pelo launcher (ou com o launcher aberto).", g_ov->escalaMsg, sizeof g_ov->escalaMsg); g_ov->escalaMsgCor = 1; }
 #endif
 
 static void abreMenu(HWND w) {
@@ -235,6 +240,8 @@ static void acaoMenu(int a) {
         if (!g_idJogo) mensagemMenu("Backup só para jogos da biblioteca do launcher");
         else { HANDLE t = CreateThread(NULL, 0, pedeBackup, NULL, 0, NULL); if (t) CloseHandle(t); }
     } else if (a == A_FECHAR) fechaMenu();
+    else if (a == A_ESCALA) escalaLiga(!g_ov->escala);
+    else if (a == A_FATOR0 || a == A_FATOR1) { int f = a - A_FATOR0; if (f != g_ov->escalaFator) { g_ov->escalaFator = f; if (g_ov->escala) escalaLiga(1); } }
 }
 
 // cursor em pixels da tela do jogo (a tela pode ter outro tamanho que a área da janela)
@@ -351,8 +358,8 @@ static void confereAtalho(void) {
 typedef struct { float u0, u1, v0, v1, larg; } Glifo;
 typedef struct { Glifo g[256]; float alt; } Fonte;
 static Fonte g_neg, g_reg;
-enum { IC_FPS, IC_NUVEM, IC_ENVIAR, IC_VOLTAR, IC_TELA, N_ICONES };
-static const WCHAR ICONES[N_ICONES] = { 0xE9D9, 0xE753, 0xE898, 0xE768, 0xE7F4 }; // velocímetro, nuvem, enviar, jogar, tela
+enum { IC_FPS, IC_NUVEM, IC_ENVIAR, IC_VOLTAR, IC_TELA, IC_ESCALA, N_ICONES };
+static const WCHAR ICONES[N_ICONES] = { 0xE9D9, 0xE753, 0xE898, 0xE768, 0xE7F4, 0xE740 }; // velocímetro, nuvem, enviar, jogar, tela, tela cheia
 static Glifo g_ic[N_ICONES], g_disco, g_seta[2];
 static float g_altIcone, g_uBranco, g_vBranco;
 #define CURSOR_W 34
@@ -505,6 +512,25 @@ static float escreve(const Fonte *f, const char *s, float x, float y, float px, 
 // o mesmo, com texto em UTF-8 (o escrito no código)
 static float escreveU(const Fonte *f, const char *utf8, float x, float y, float px, const float *c) { char t[256]; cp1252(utf8, t, sizeof t); return escreve(f, t, x, y, px, c); }
 static float larguraU(const Fonte *f, const char *utf8, float px) { char t[256]; cp1252(utf8, t, sizeof t); return largura(f, t, px); }
+// texto (Windows-1252) quebrado em linhas que cabem na largura, até maxLinhas
+static void paragrafo(const Fonte *f, const char *s, float x, float y, float larg, float px, const float *c, int maxLinhas) {
+    char linha[256];
+    for (int n = 0; *s && n < maxLinhas; n++) {
+        int fim = 0, ultimoEspaco = -1;
+        for (int i = 0; s[i] && i < 255; i++) {
+            if (s[i] == ' ') ultimoEspaco = i;
+            memcpy(linha, s, i + 1); linha[i + 1] = 0;
+            if (largura(f, linha, px) > larg) break;
+            fim = i + 1;
+        }
+        if (s[fim] && ultimoEspaco > 0 && ultimoEspaco < fim) fim = ultimoEspaco; // quebra no espaço
+        if (fim <= 0) fim = 1;
+        memcpy(linha, s, fim); linha[fim] = 0;
+        escreve(f, linha, x, y + n * px * 1.3f, px, c);
+        s += fim;
+        while (*s == ' ') s++;
+    }
+}
 static void icone(int i, float x, float y, float px, const float *c) { const Glifo *g = &g_ic[i]; quadG(g, x, y, x + g->larg * px / g_altIcone, y + px, c); }
 
 static const float COR_VERDE[4] = { 0.64f, 0.90f, 0.21f, 1 }, COR_BRANCO[4] = { 1, 1, 1, 1 }, COR_CINZA[4] = { 0.75f, 0.75f, 0.78f, 1 },
@@ -513,7 +539,7 @@ static const float COR_VERDE[4] = { 0.64f, 0.90f, 0.21f, 1 }, COR_BRANCO[4] = { 
     COR_VEU[4] = { 0.02f, 0.03f, 0.05f, 0.78f }, COR_BARRA[4] = { 0.06f, 0.07f, 0.10f, 0.97f }, COR_CARTAO[4] = { 0.10f, 0.12f, 0.16f, 0.97f },
     COR_LINHA[4] = { 1, 1, 1, 0.07f }, COR_TITULO[4] = { 0.56f, 0.63f, 0.72f, 1 }, COR_APAGADO[4] = { 0.30f, 0.33f, 0.38f, 1 },
     COR_BOTAO[4] = { 1, 1, 1, 0.08f }, COR_BOTAO_FOCO[4] = { 1, 1, 1, 0.18f }, COR_ROSA_FRACO[4] = { 0.96f, 0.45f, 0.71f, 0.30f },
-    COR_ROSA_FOCO[4] = { 1.0f, 0.58f, 0.80f, 1 };
+    COR_ROSA_FOCO[4] = { 1.0f, 0.58f, 0.80f, 1 }, COR_AVISO[4] = { 1.0f, 0.76f, 0.30f, 1 };
 
 static void montaContador(void) {
     float px = g_H / 45.0f; if (px < 14) px = 14;
@@ -587,7 +613,7 @@ static float tecla(const char *t, float x, float y, float s) {
 static void montaMenu(void) {
     float W = g_W, H = g_H, s = H / 1080.0f;
     if (s < 0.75f) s = 0.75f;
-    if (s * 1000 > W) s = W / 1000; // tela estreita: cabe tudo na largura
+    if (s * 1450 > W) s = W / 1450; // tela estreita: os três cartões cabem na largura
     g_ov->nBot = 0;
     char t[200], h1[48], h2[48];
     caixa(0, 0, W, H, COR_VEU);
@@ -610,7 +636,7 @@ static void montaMenu(void) {
 
     // cartões
     float cw = 440 * s, ch = 340 * s, vao = 28 * s;
-    float x0 = (W - 2 * cw - vao) / 2, y0 = bt + (H - bt - bb - ch) / 2, p = 24 * s;
+    float x0 = (W - 3 * cw - 2 * vao) / 2, y0 = bt + (H - bt - bb - ch) / 2, p = 24 * s;
     // desempenho: FPS agora, chave do contador e o canto dele
     cartao(x0, y0, cw, ch, IC_FPS, "DESEMPENHO", s);
     if (g_fps > 0) sprintf_s(t, sizeof t, "%d", (int)(g_fps + 0.5f)); else strcpy_s(t, sizeof t, "--");
@@ -642,6 +668,35 @@ static void montaMenu(void) {
         if (l > cabe) px *= cabe / l;
         escreve(&g_reg, g_msgMenu, x1 + p, y0 + 262 * s, px, COR_VERDE);
     }
+
+    // upscale com IA: a imagem do jogo menor, aumentada pelo Niw Escala
+    float x2 = x1 + cw + vao;
+    cartao(x2, y0, cw, ch, IC_ESCALA, "UPSCALE COM IA", s);
+    ly = y0 + 80 * s;
+    escreveU(&g_reg, "Aumentar a imagem do jogo", x2 + p, ly + 2 * s, 21 * s, COR_BRANCO);
+    chave(A_ESCALA, g_ov->escala != 0, x2 + cw - p - 54 * s, ly, s);
+    ly += 58 * s;
+    escreveU(&g_reg, "Resolução do jogo", x2 + p, ly, 18 * s, COR_TITULO);
+    ly += 30 * s;
+    {
+        // tamanhos a partir do monitor do jogo
+        MONITORINFO mi = { sizeof mi }; int mw = 1920, mh = 1080;
+        if (g_ov->janela && GetMonitorInfoW(MonitorFromWindow(g_ov->janela, MONITOR_DEFAULTTONEAREST), &mi)) { mw = mi.rcMonitor.right - mi.rcMonitor.left; mh = mi.rcMonitor.bottom - mi.rcMonitor.top; }
+        static const char *nomes[2] = { "Qualidade", "Desempenho" };
+        static const float fat[2] = { 1.5f, 2.0f };
+        float bw = (cw - 2 * p - 12 * s) / 2;
+        for (int k = 0; k < 2; k++) {
+            float bx = x2 + p + k * (bw + 12 * s), by = ly;
+            int sel = g_ov->escalaFator == k, foco = registra(A_FATOR0 + k, bx, by, bx + bw, by + 58 * s);
+            arredondado(bx, by, bx + bw, by + 58 * s, 8 * s, sel ? COR_ROSA_FRACO : foco ? COR_BOTAO_FOCO : COR_BOTAO);
+            escreveU(&g_neg, nomes[k], bx + 14 * s, by + 8 * s, 19 * s, sel ? COR_ROSA_FOCO : COR_BRANCO);
+            sprintf_s(t, sizeof t, "%dx%d", ((int)(mw / fat[k])) & ~1, ((int)(mh / fat[k])) & ~1);
+            escreve(&g_reg, t, bx + 14 * s, by + 32 * s, 17 * s, COR_TITULO);
+        }
+        ly += 76 * s;
+    }
+    // situação (ligado, aviso do que fazer no jogo, etc.), em até 4 linhas
+    if (g_ov->escalaMsg[0]) paragrafo(&g_reg, g_ov->escalaMsg, x2 + p, ly, cw - 2 * p, 17 * s, g_ov->escalaMsgCor ? COR_AVISO : COR_VERDE, 4);
 
     // barra de baixo: atalhos e voltar ao jogo
     caixa(0, H - bb, W, H, COR_BARRA);

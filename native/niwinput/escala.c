@@ -1,0 +1,132 @@
+// Niw Input — upscale com IA ligado pelo menu do overlay (Shift+F1). Ao ligar:
+//   1. tira o jogo da tela cheia exclusiva (DXGI) e não deixa ele voltar enquanto o upscale estiver ligado;
+//   2. diminui a janela do jogo para a resolução escolhida (1,5x ou 2x menor que o monitor) e centraliza;
+//   3. pede ao launcher para abrir o Niw Escala (captura + IA da NVIDIA), que mostra a imagem aumentada por cima;
+//   4. confere depois de alguns segundos se o jogo aceitou; se não, mostra no menu o que fazer nas opções do jogo.
+// Ao desligar, devolve a janela (e a tela cheia) como estavam. Incluído por overlay.c.
+
+static IDXGISwapChain *volatile g_scJogo; // última troca de quadros vista no Present
+static volatile LONG g_escPedido;         // 1 = sair da tela cheia no próximo quadro; 2 = voltar para ela
+static struct { HWND w; RECT r; int telaCheia, salvo; } g_escAntes;
+static volatile LONG g_escGeracao;        // cada liga/desliga invalida a conferência que estava em andamento
+
+static void escalaMsg(int aviso, const char *fmt, ...) {
+    char u[480]; va_list a; va_start(a, fmt); vsnprintf(u, sizeof u, fmt, a); va_end(a);
+    cp1252(u, g_ov->escalaMsg, sizeof g_ov->escalaMsg); g_ov->escalaMsgCor = aviso;
+    logf_("upscale: %s", u);
+}
+
+// na thread do Present do jogo: sair/voltar da tela cheia exclusiva
+static void escalaNoQuadro(IDXGISwapChain *sc) {
+    g_scJogo = sc;
+    LONG p = g_escPedido;
+    if (!p) return;
+    InterlockedExchange(&g_escPedido, 0);
+    BOOL fs = FALSE; IDXGIOutput *o = NULL;
+    if (FAILED(IDXGISwapChain_GetFullscreenState(sc, &fs, &o))) return;
+    SOLTA(o);
+    TabelaVt *t = tabelaDe(sc);
+    if (!t->sfs) return;
+    if (p == 1 && fs) { g_escAntes.telaCheia = 1; t->sfs(sc, FALSE, NULL); logf_("upscale: o jogo saiu da tela cheia exclusiva"); }
+    else if (p == 2 && !fs && g_escAntes.telaCheia) { g_escAntes.telaCheia = 0; t->sfs(sc, TRUE, NULL); logf_("upscale: o jogo voltou para a tela cheia exclusiva"); }
+}
+
+// o jogo não volta para a tela cheia exclusiva enquanto o upscale estiver ligado (a captura não pega tela cheia exclusiva)
+static HRESULT STDMETHODCALLTYPE n_SetFullscreenState(IDXGISwapChain *sc, BOOL fs, IDXGIOutput *o) {
+    if (fs && g_ov->escala) { logf_("upscale: o jogo tentou voltar para a tela cheia (mantido em janela)"); return DXGI_ERROR_NOT_CURRENTLY_AVAILABLE; }
+    return tabelaDe(sc)->sfs(sc, fs, o);
+}
+
+static void escalaDevolveJanela(void) {
+    if (g_escAntes.salvo && IsWindow(g_escAntes.w)) {
+        RECT r = g_escAntes.r;
+        SetWindowPos(g_escAntes.w, NULL, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+    }
+    g_escAntes.salvo = 0;
+    if (g_escAntes.telaCheia) InterlockedExchange(&g_escPedido, 2);
+}
+
+static void escalaParaNoLauncher(void) {
+    char ped[64], resp[120];
+    sprintf_s(ped, sizeof ped, "escala desliga %lu\n", GetCurrentProcessId());
+    falaLauncher(ped, resp, sizeof resp);
+}
+
+// tamanho da imagem que o jogo desenha agora (DXGI), 0 se não souber
+static int larguraDesenho(void) {
+    int w = 0;
+    __try { IDXGISwapChain *sc = g_scJogo; DXGI_SWAP_CHAIN_DESC d; if (sc && SUCCEEDED(IDXGISwapChain_GetDesc(sc, &d))) w = d.BufferDesc.Width; }
+    __except (EXCEPTION_EXECUTE_HANDLER) { w = 0; }
+    return w;
+}
+
+static DWORD WINAPI escalaAplica(LPVOID p) {
+    LONG ger = (LONG)(INT_PTR)p;
+    HWND w = g_escAntes.w;
+    Sleep(400); // o jogo sai da tela cheia no próximo quadro
+    if (ger != g_escGeracao || !IsWindow(w)) return 0;
+    MONITORINFO mi = { sizeof mi }; GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mi);
+    int mw = mi.rcMonitor.right - mi.rcMonitor.left, mh = mi.rcMonitor.bottom - mi.rcMonitor.top;
+    float f = g_ov->escalaFator ? 2.0f : 1.5f;
+    int tw = ((int)(mw / f)) & ~1, th = ((int)(mh / f)) & ~1;
+    // janela menor, no meio do monitor (fica escondida atrás da imagem aumentada)
+    if (IsZoomed(w)) { ShowWindowAsync(w, SW_RESTORE); Sleep(200); }
+    RECT r = { 0, 0, tw, th };
+    AdjustWindowRectEx(&r, (DWORD)GetWindowLongW(w, GWL_STYLE), FALSE, (DWORD)GetWindowLongW(w, GWL_EXSTYLE));
+    int ww = r.right - r.left, wh = r.bottom - r.top;
+    SetWindowPos(w, NULL, mi.rcMonitor.left + (mw - ww) / 2, mi.rcMonitor.top + (mh - wh) / 2, ww, wh, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+    escalaMsg(0, "Preparando o upscale (%dx%d)...", tw, th);
+    // o launcher abre o Niw Escala (pode mostrar antes a janela que pede para ligar a IA da NVIDIA)
+    char ped[80], resp[400];
+    sprintf_s(ped, sizeof ped, "escala liga %d %lu\n", g_idJogo, GetCurrentProcessId());
+    int rr = falaLauncher(ped, resp, sizeof resp);
+    if (ger != g_escGeracao) return 0;
+    if (rr <= 0 || strncmp(resp, "ok", 2)) {
+        if (rr < 0) escalaMsg(1, "O launcher precisa estar aberto para o upscale.");
+        else escalaMsg(1, "%s", rr ? resp : "O launcher não respondeu.");
+        InterlockedExchange(&g_ov->escala, 0); escalaDevolveJanela();
+        return 0;
+    }
+    const char *modo = strstr(resp, " ia") ? "IA da NVIDIA" : "aumento comum";
+    Sleep(2500); // o jogo leva um tempo para se ajustar à janela nova
+    if (ger != g_escGeracao) return 0;
+    RECT c; GetClientRect(w, &c);
+    if (abs(c.right - tw) > tw / 10 || abs(c.bottom - th) > th / 10) {
+        // o jogo voltou ao tamanho antigo (tela cheia própria, janela travada): o usuário precisa mudar nas opções do jogo
+        escalaMsg(1, "Este jogo não deixou mudar a janela sozinho. Nas opções de vídeo do jogo escolha Modo janela (ou Janela sem borda) e a resolução %dx%d, depois ligue de novo.", tw, th);
+        InterlockedExchange(&g_ov->escala, 0); escalaParaNoLauncher(); escalaDevolveJanela();
+        return 0;
+    }
+    int bw = larguraDesenho();
+    if (bw > tw + tw / 10)
+        escalaMsg(1, "Ligado (%s), mas o jogo ainda desenha em %d de largura. Para ganhar desempenho, escolha %dx%d nas opções de vídeo do jogo.", modo, bw, tw, th);
+    else
+        escalaMsg(0, "Ligado: o jogo roda em %dx%d e aparece em %dx%d pela %s.", (int)c.right, (int)c.bottom, mw, mh, modo);
+    return 0;
+}
+
+static DWORD WINAPI escalaDesligaThread(LPVOID p) {
+    (void)p;
+    escalaParaNoLauncher();
+    escalaDevolveJanela();
+    escalaMsg(0, "Upscale desligado.");
+    return 0;
+}
+
+static void escalaLiga(int liga) {
+    LONG ger = InterlockedIncrement(&g_escGeracao);
+    HWND w = g_ov->janela ? g_ov->janela : janelaDoJogo();
+    if (!w) { escalaMsg(1, "Não achei a janela do jogo."); return; }
+    HANDLE t;
+    if (liga) {
+        if (!g_escAntes.salvo) { GetWindowRect(w, &g_escAntes.r); g_escAntes.salvo = 1; g_escAntes.telaCheia = 0; }
+        g_escAntes.w = w;
+        InterlockedExchange(&g_ov->escala, 1);
+        InterlockedExchange(&g_escPedido, 1);
+        t = CreateThread(NULL, 0, escalaAplica, (LPVOID)(INT_PTR)ger, 0, NULL);
+    } else {
+        InterlockedExchange(&g_ov->escala, 0);
+        t = CreateThread(NULL, 0, escalaDesligaThread, NULL, 0, NULL);
+    }
+    if (t) CloseHandle(t);
+}

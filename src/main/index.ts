@@ -22,6 +22,8 @@ import { NiwInput } from './controller/niwInput';
 import { AnexadorOverlay } from './controller/anexar';
 import { CamadaVulkan } from './controller/camadaVulkan';
 import { iniciaCanoOverlay } from './overlayCano';
+import { Escala } from './escala';
+import { perguntaVsr } from './perguntaVsr';
 import { setExeWrapper } from './launch';
 import { appKey, TagService } from './tags';
 import { AccountGames } from './steam/accountGames';
@@ -415,6 +417,9 @@ function registerIpc() {
   setExeWrapper((r, exe, args, cwd) => niwInput.wrap(r, exe, args, cwd));
   anexador = new AnexadorOverlay(db, niwInput, app.isPackaged ? join(process.resourcesPath, 'niwinput') : join(app.getAppPath(), 'resources', 'niwinput'), join(DATA, 'logs', 'niwinput'));
   // menu do overlay dentro do jogo: backup do save pedido pelo Shift+F1
+  // upscale com IA pedido pelo menu do jogo (Niw Escala)
+  const escala = new Escala({ exe: join(app.isPackaged ? join(process.resourcesPath, 'niwinput') : join(app.getAppPath(), 'resources', 'niwinput'), 'x64', 'niwescala.exe'), logDir: join(DATA, 'logs', 'niwinput'), pergunta: perguntaVsr });
+  app.on('before-quit', () => escala.paraTudo());
   iniciaCanoOverlay(async (id) => {
     const r = db.rawGame(id);
     if (!r) return 'Jogo não encontrado na biblioteca';
@@ -428,7 +433,7 @@ function registerIpc() {
     // canto do contador escolhido no menu do jogo: vale para os próximos (e para a camada Vulkan)
     niwInput.setOverlay({ pos: pos as 0 | 1 | 2 | 3 });
     void camadaVk.atualizar();
-  });
+  }, (p) => (p.liga ? escala.liga(p.id, p.pid) : Promise.resolve(escala.desliga(p.pid))));
   // Vulkan em jogos abertos pela Steam: a camada registrada no Windows, só nos jogos permitidos
   const camadaVk = new CamadaVulkan(db, niwInput, anexador, app.isPackaged ? join(process.resourcesPath, 'niwinput') : join(app.getAppPath(), 'resources', 'niwinput'), join(DATA, 'logs', 'niwinput'));
   setTimeout(() => void camadaVk.atualizar(), 20_000);

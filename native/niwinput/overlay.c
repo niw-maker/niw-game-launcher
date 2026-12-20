@@ -26,7 +26,8 @@ typedef HRESULT(WINAPI *PCreateDXGIFactory1)(REFIID, void **);
 typedef HRESULT(WINAPI *PD3DCompile)(LPCVOID, SIZE_T, LPCSTR, const void *, void *, LPCSTR, LPCSTR, UINT, UINT, ID3DBlob **, ID3DBlob **);
 
 // uma por vtable trocada (a da troca de quadros do D3D11 e a do D3D12 podem ser diferentes)
-typedef struct { void **vt; PPresent pres; PPresent1 pres1; } TabelaVt;
+typedef HRESULT(STDMETHODCALLTYPE *PSetFS)(IDXGISwapChain *, BOOL, IDXGIOutput *);
+typedef struct { void **vt; PPresent pres; PPresent1 pres1; PSetFS sfs; } TabelaVt;
 static TabelaVt g_tab[4];
 static volatile LONG g_nTab;
 
@@ -303,11 +304,14 @@ static TabelaVt *tabelaDe(void *sc) {
 }
 
 static DWORD g_tlsDentro = TLS_OUT_OF_INDEXES; // Present chamado de dentro do Present1 (ou o contrário) conta uma vez só
+// escala.c (upscale pelo menu)
+static void escalaNoQuadro(IDXGISwapChain *sc);
+static HRESULT STDMETHODCALLTYPE n_SetFullscreenState(IDXGISwapChain *sc, BOOL fs, IDXGIOutput *o);
 
 static HRESULT STDMETHODCALLTYPE n_Present(IDXGISwapChain *sc, UINT sync, UINT fl) {
     TabelaVt *t = tabelaDe(sc);
     int fora = !TlsGetValue(g_tlsDentro);
-    if (fora && !(fl & DXGI_PRESENT_TEST)) antesDoQuadro(sc);
+    if (fora && !(fl & DXGI_PRESENT_TEST)) { escalaNoQuadro(sc); antesDoQuadro(sc); }
     TlsSetValue(g_tlsDentro, (void *)1);
     HRESULT r = t->pres(sc, sync, fl);
     if (fora) TlsSetValue(g_tlsDentro, NULL);
@@ -317,7 +321,7 @@ static HRESULT STDMETHODCALLTYPE n_Present(IDXGISwapChain *sc, UINT sync, UINT f
 static HRESULT STDMETHODCALLTYPE n_Present1(IDXGISwapChain1 *sc, UINT sync, UINT fl, const DXGI_PRESENT_PARAMETERS *pp) {
     TabelaVt *t = tabelaDe(sc);
     int fora = !TlsGetValue(g_tlsDentro);
-    if (fora && !(fl & DXGI_PRESENT_TEST)) antesDoQuadro((IDXGISwapChain *)sc);
+    if (fora && !(fl & DXGI_PRESENT_TEST)) { escalaNoQuadro((IDXGISwapChain *)sc); antesDoQuadro((IDXGISwapChain *)sc); }
     TlsSetValue(g_tlsDentro, (void *)1);
     HRESULT r = t->pres1(sc, sync, fl, pp);
     if (fora) TlsSetValue(g_tlsDentro, NULL);
@@ -340,10 +344,11 @@ static int instalaNaVt(IDXGISwapChain *sc, const char *qual) {
     int tem1 = SUCCEEDED(IDXGISwapChain_QueryInterface(sc, &IID_IDXGISwapChain1, (void **)&sc1)) && (void *)sc1 == (void *)sc;
     SOLTA(sc1);
     TabelaVt *t = &g_tab[g_nTab];
-    t->vt = vt; t->pres = (PPresent)vt[8]; t->pres1 = tem1 ? (PPresent1)vt[22] : NULL;
+    t->vt = vt; t->pres = (PPresent)vt[8]; t->pres1 = tem1 ? (PPresent1)vt[22] : NULL; t->sfs = (PSetFS)vt[10];
     InterlockedIncrement(&g_nTab); // publica os originais antes de trocar
     trocaNaVt(vt, 8, (void *)n_Present);
     if (tem1) trocaNaVt(vt, 22, (void *)n_Present1);
+    trocaNaVt(vt, 10, (void *)n_SetFullscreenState); // upscale ligado: o jogo fica em janela
     logf_("overlay: troca de quadros %s preparada", qual);
     return 1;
 }
@@ -406,6 +411,7 @@ static int preparaD3D12(void) {
 
 #include "overlay_9gl.c"
 #include "entrada.c"
+#include "escala.c"
 
 // a camada Vulkan (niwvk.dll) usa o mesmo menu: o estado e os atalhos daqui
 __declspec(dllexport) EstadoOv *WINAPI NiwOvEstado(void) { return g_ovLigado ? &g_ovLocal : NULL; }

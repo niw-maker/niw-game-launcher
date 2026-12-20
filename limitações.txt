@@ -2,6 +2,29 @@ LIMITAÇÕES DO NIW GAME LAUNCHER (o que ainda não funciona ou tem ressalva)
 Atualizado pelo Claude a cada rodada. Mais recente em cima.
 
 ============================================================
+v0.22.0 — Upscale com IA pelo menu do jogo (20/12/2026)
+============================================================
+- Funciona capturando a janela do jogo (como o Lossless Scaling): o jogo precisa rodar em janela. O launcher
+  tira o jogo da tela cheia exclusiva sozinho quando o jogo usa DirectX 10/11/12. Em DirectX 9 e OpenGL com
+  tela cheia exclusiva, e em jogos que voltam sozinhos para o tamanho da tela, o menu avisa o que mudar nas
+  opções de vídeo do jogo (modo janela + a resolução mostrada).
+- Se o jogo não reduzir a resolução interna quando a janela diminui, o menu avisa que ele ainda desenha
+  grande (o upscale funciona, mas sem ganhar desempenho) e diz a resolução a escolher no jogo.
+- A IA é a da NVIDIA (RTX 20 ou mais nova). Em outras placas é um aumento comum (melhor que o do Windows, mas
+  sem IA). Uma rede neural própria para AMD/Intel ainda não foi feita.
+- Opção da NVIDIA desligada: o launcher mostra uma janela explicando e pede administrador para ligar. Nos testes
+  daqui, a IA funcionou mesmo com a opção em 0 (o pedido direto do programa parece valer sem ela); a janela fica
+  como garantia. Não testei num PC em que a opção nunca foi ligada.
+- Mouse: o cursor de verdade fica preso na área do jogo (pequena, escondida atrás da imagem aumentada) e o
+  launcher desenha o cursor na posição aumentada. Por isso o cursor parece andar mais rápido (1,5x ou 2x) nos
+  menus do jogo. Câmera de jogo em primeira pessoa não muda.
+- Um quadro a mais de atraso (a captura do Windows), como no Lossless Scaling.
+- Jogos em HDR aparecem sem HDR na imagem aumentada.
+- Testado com jogos de teste (captura fora da tela, IA ligada/desligada, clique no menu); ainda não testado em
+  jogo real.
+- Geração de quadros: próxima etapa.
+
+============================================================
 v0.21.1 — Visual novo do menu, no estilo do overlay da Steam (20/12/2026)
 ============================================================
 - Tela inteira: barra de cima (jogo, tempo, relógio), cartões "Desempenho" e "Save na nuvem", barra de baixo.
