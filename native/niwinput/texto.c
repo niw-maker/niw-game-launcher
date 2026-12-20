@@ -3,7 +3,6 @@
 // Quem inclui precisa ter logf_() e envInt() antes.
 
 static int opt_overlay = 1, opt_fps, opt_fpsPos;
-static int g_tarde; // a DLL entrou com o jogo já aberto (jogos da Steam): procura o que o jogo já criou
 static volatile LONG g_fpsVisivel;
 static WCHAR g_foto[MAX_PATH];
 

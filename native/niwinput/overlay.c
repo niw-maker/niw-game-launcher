@@ -273,9 +273,10 @@ static void antesDoQuadro(IDXGISwapChain *sc) {
     confereAtalho();
     if (!g_fpsVisivel || g_falhas >= 3) return;
     // jogo Vulkan que a NVIDIA apresenta por uma troca de quadros DXGI: quem desenha é a camada Vulkan (niwvk.dll)
-    static int vulkan = -1;
-    if (vulkan < 0 || (g_quadrosTotal & 63) == 0) vulkan = GetModuleHandleW(L"niwvk.dll") != NULL;
-    if (vulkan) return;
+    typedef DWORD(WINAPI *PUltimo)(void);
+    static PUltimo ultimoVk;
+    if ((g_quadrosTotal & 63) == 1) { HMODULE vk = GetModuleHandleW(L"niwvk.dll"); ultimoVk = vk ? (PUltimo)GetProcAddress(vk, "NiwVkUltimoQuadro") : NULL; }
+    if (ultimoVk) { DWORD u = ultimoVk(); if (u && GetTickCount() - u < 1000) return; }
     __try {
         ID3D11Device *d11 = NULL; ID3D12Device *d12 = NULL;
         if (SUCCEEDED(IDXGISwapChain_GetDevice(sc, &IID_ID3D11Device, (void **)&d11))) { desenha11(sc, d11); SOLTA(d11); }

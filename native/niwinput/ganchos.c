@@ -44,6 +44,7 @@ static volatile LONG g_nativo;      // o jogo abriu o controle PlayStation sozin
 static int opt_bloquearWgi = 1; // Windows.Gaming.Input indisponível
 static volatile LONG g_wgiBloqueado, g_escondidos;
 static int opt_controle = 1; // 0 = só o overlay (o Niw Input não mexe nos controles)
+static int g_tarde; // a DLL entrou com o jogo já aberto (jogos da Steam): procura o que o jogo já criou
 static int opt_depurar; // NIWINPUT_DEPURAR=1: registra cada DLL carregada e cada classe WinRT pedida
 
 static int ehXInput(const char *n) {
@@ -297,5 +298,7 @@ static void ligaGanchos(void) {
     memcpy(g_trocas, t, sizeof t);
     // só o overlay: troca apenas o CreateProcess (os processos filhos também recebem o overlay)
     if (!opt_controle) { g_nTrocas = 2; g_trocas[0] = t[8]; g_trocas[1] = t[9]; }
+    // jogo já aberto (Steam): o launcher entra sozinho nos processos que interessam; filhos (ffmpeg…) ficam de fora
+    if (g_tarde) g_nTrocas = 0;
     trocaEmTodos();
 }

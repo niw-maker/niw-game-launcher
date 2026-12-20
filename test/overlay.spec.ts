@@ -76,3 +76,15 @@ describe('overlay de FPS no Vulkan', () => {
     expect(txt).not.toContain('desenhando no Direct3D');
   });
 });
+
+describe('jogo DirectX 11 que carrega o Vulkan só para consultar a placa (Unity)', () => {
+  const teste = process.env.NIWGL_TESTE_OVERLAY;
+  it.skipIf(!teste || !existsSync(teste) || elevado())('a DLL continua desenhando: a camada carregada sem desenhar não tira a vez dela', () => {
+    const log = join(TMP, 'log11vk.txt');
+    rmSync(log, { force: true });
+    execFileSync(join(RES, 'x64', 'niwinput-iniciar.exe'), ['--esperar', '--', teste!, '11vk', '5'], {
+      env: { ...process.env, VK_ADD_IMPLICIT_LAYER_PATH: join(RES, 'x64'), NIWINPUT_LOG: log, NIWINPUT_FPS: '1', NIWINPUT_CONTROLE: '0', NIWINPUT_OVERLAY_FOTO: join(TMP, 'foto11vk.bmp') }, timeout: 30_000,
+    });
+    expect(readFileSync(log, 'utf8')).toContain('desenhando no Direct3D 11');
+  });
+});

@@ -37,6 +37,11 @@ static int envInt(const WCHAR *n, int padrao) { WCHAR v[32]; return GetEnvironme
 #include "texto.c"
 
 static CRITICAL_SECTION g_cs;
+static volatile DWORD g_ultimoDesenho; // GetTickCount do último quadro desenhado pela camada
+
+// a DLL do Niw Input pergunta isto: só deixa de desenhar pela DXGI se a camada estiver desenhando de verdade
+// (jogos DirectX que carregam o Vulkan só para consultar a placa, como os da Unity, também carregam a camada)
+__declspec(dllexport) DWORD WINAPI NiwVkUltimoQuadro(void) { return g_ultimoDesenho; }
 static int g_fotoFeita;
 #define CHAVE(h) (*(void **)(h)) // tabela do loader: igual para o objeto e tudo que nasce dele
 
@@ -357,7 +362,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL n_QueuePresentKHR(VkQueue q, const VkPrese
             if (!t->pronto && !preparaTroca(t, fam)) { soltaTroca(t); logf_("overlay: não consegui preparar o desenho no Vulkan"); continue; }
             if (t->fam != fam) continue; // apresentada por outra família de filas: os comandos não servem
             VkSemaphore s = desenhaVk(t, q, pi->pImageIndices[i], np ? 0 : pi->waitSemaphoreCount, np ? NULL : pi->pWaitSemaphores);
-            if (s) prontos[np++] = s;
+            if (s) { prontos[np++] = s; g_ultimoDesenho = GetTickCount(); }
         }
     }
     LeaveCriticalSection(&g_cs);
@@ -492,6 +497,7 @@ static VKAPI_ATTR void VKAPI_CALL n_DestroyInstance(VkInstance inst, const VkAll
 // (jogos da Steam): só se o jogo estiver na lista jogos.txt que o launcher escreve ao lado da pasta da DLL
 // ("fps=1", "pos=N", "log=<pasta>", "jogo=<id>|<pasta do jogo>"). Fora da lista a camada só repassa tudo.
 static volatile LONG g_ativo = -1;
+
 
 static void decideAtivo(void) {
     if (g_ativo >= 0) return;

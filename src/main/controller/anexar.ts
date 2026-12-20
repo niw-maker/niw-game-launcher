@@ -13,7 +13,7 @@ import { readPe } from './pe';
 
 /** Processos que não desenham o jogo (ajudantes, relatórios de erro, launchers, anti-cheat). */
 export function ehAjudante(exe: string): boolean {
-  return /crash|report|unins|setup|redist|vcredist|dxsetup|launcher|helper|easyanticheat|battleye|beservice|cefprocess|webhelper|update/i.test(basename(exe));
+  return /crash|report|unins|setup|redist|vcredist|dxsetup|launcher|helper|easyanticheat|battleye|beservice|cefprocess|webhelper|update|ffmpeg/i.test(basename(exe));
 }
 
 export type Vac = (appId: number) => Promise<boolean | null>;

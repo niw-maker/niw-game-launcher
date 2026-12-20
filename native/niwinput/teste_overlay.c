@@ -230,6 +230,14 @@ int main(int argc, char **argv) {
     if (!strcmp(qual, "gl")) return opengl(w, ate);
 #ifdef COM_VULKAN
     if (!strcmp(qual, "vk")) return vulkan(w, ate);
+    // como os jogos da Unity: carrega o Vulkan só para consultar a placa e desenha em Direct3D 11
+    if (!strcmp(qual, "11vk")) {
+        VkApplicationInfo app = { VK_STRUCTURE_TYPE_APPLICATION_INFO }; app.apiVersion = VK_API_VERSION_1_1;
+        VkInstanceCreateInfo ii = { VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO }; ii.pApplicationInfo = &app;
+        VkInstance inst;
+        if (vkCreateInstance(&ii, NULL, &inst) == VK_SUCCESS) vkDestroyInstance(inst, NULL);
+        return d3d11(w, ate);
+    }
 #endif
     return d3d11(w, ate);
 }

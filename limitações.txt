@@ -2,6 +2,16 @@ LIMITAÇÕES DO NIW GAME LAUNCHER (o que ainda não funciona ou tem ressalva)
 Atualizado pelo Claude a cada rodada. Mais recente em cima.
 
 ============================================================
+v0.19.1 — Correção: contador sumia no Scam With Your Friends (19/12/2026)
+============================================================
+- Causa: jogos da Unity carregam o Vulkan só para consultar a placa; a camada Vulkan entrava junto e a DLL
+  achava que a camada ia desenhar, parando de desenhar pelo DirectX 11. Agora a DLL só cede a vez se a
+  camada estiver desenhando de verdade (último quadro há menos de 1 s).
+- Com o jogo já aberto (Steam), a DLL não entra mais nos processos filhos (o Scam abre vários ffmpeg.exe).
+- No Scam o contador também ligou/desligou várias vezes pelo Shift+F2 (registro mostra ~60 trocas em 20 s):
+  se você não estava apertando, me avise que investigo (pode ser tecla presa ou outro programa enviando).
+
+============================================================
 v0.19.0 — DirectX 9 e Vulkan também em jogos da Steam (19/12/2026)
 ============================================================
 - DirectX 9 com o jogo já aberto: o launcher procura o dispositivo do jogo na memória dele (logo ao
