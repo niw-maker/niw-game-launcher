@@ -61,14 +61,17 @@ describe('upscale com IA (Niw Escala)', () => {
     e.paraTudo();
   });
 
-  it('recusou a pergunta ou não tem RTX: aumento comum', async () => {
+  it('recusou a pergunta ou não tem RTX: rede neural (Intel nova: super-resolução da Intel)', async () => {
     const ligou: string[][] = [];
     const e = nova([[rtx(null)]], [false], ligou);
-    expect(await e.liga(1, 333)).toBe('ok comum');
+    expect(await e.liga(1, 333)).toBe('ok rede');
     expect(ligou).toEqual([]);
     e.paraTudo();
     const s = nova([[{ chave: 'K', nome: 'Intel(R) UHD Graphics 630', vsr: null }]], [], ligou);
-    expect(await s.liga(1, 444)).toBe('ok comum');
+    expect(await s.liga(1, 444)).toBe('ok rede');
+    const i = nova([[{ chave: 'K', nome: 'Intel(R) Arc(TM) A770 Graphics', vsr: null }]], [], ligou);
+    expect(await i.liga(1, 555)).toBe('ok intel');
+    i.paraTudo();
     s.paraTudo();
   });
 
@@ -95,7 +98,7 @@ describe('upscale com IA (Niw Escala)', () => {
     await esperar(1500);
     const e = new Escala({ exe: join(RES, 'x64', 'niwescala.exe'), logDir: TMP, pergunta: async () => false, extra: ['--saida', '-6000,0,1280,720'] });
     const r = await e.liga(5, j.pid!);
-    expect(r).toMatch(/^ok (ia|comum)$/);
+    expect(r).toMatch(/^ok (ia|intel|rede)$/);
     await esperar(3000);
     e.desliga(j.pid!);
     await esperar(1500);

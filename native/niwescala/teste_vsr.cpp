@@ -16,6 +16,8 @@
 #pragma comment(lib, "ole32.lib")
 
 static const GUID NVIDIA_PPE = { 0xd43ce1b3, 0x1f4b, 0x48ac, { 0xba, 0xee, 0xc3, 0xc2, 0x53, 0x75, 0xe6, 0xf7 } };
+static const GUID INTEL_VPE = { 0xedd1d4b9, 0x8659, 0x4cbc, { 0xa4, 0xd6, 0x98, 0x31, 0xa2, 0x16, 0x3a, 0xc3 } };
+static bool g_intel; // testa a super-resolução da Intel (na placa Intel)
 
 struct Img { int w = 0, h = 0; std::vector<BYTE> px; }; // BGRA
 
@@ -139,7 +141,13 @@ static Img aumenta(ID3D11Device *dev, ID3D11DeviceContext *ctx, const Img &p, bo
         vc1->VideoProcessorSetOutputColorSpace1(vp, DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
         vc1->Release();
     }
-    if (ia) {
+    if (ia && g_intel) {
+        // Intel VSR: versão 3, modo pré-processamento, escala VSR (como no mpv)
+        struct { UINT funcao; const void *param; } ext; UINT ver = 3, modo = 1, esc = 2;
+        ext = { 0x1, &ver }; *hrIa = vc->VideoProcessorSetOutputExtension(vp, &INTEL_VPE, sizeof ext, &ext);
+        if (SUCCEEDED(*hrIa)) { ext = { 0x20, &modo }; *hrIa = vc->VideoProcessorSetOutputExtension(vp, &INTEL_VPE, sizeof ext, &ext); }
+        if (SUCCEEDED(*hrIa)) { ext = { 0x37, &esc }; *hrIa = vc->VideoProcessorSetStreamExtension(vp, 0, &INTEL_VPE, sizeof ext, &ext); }
+    } else if (ia) {
         struct { UINT version, method, enable; } ext = { 1, 2, 1 };
         *hrIa = vc->VideoProcessorSetStreamExtension(vp, 0, &NVIDIA_PPE, sizeof ext, &ext);
     }
@@ -168,12 +176,12 @@ int wmain(int argc, wchar_t **argv) {
     Img o2 = carrega(argv[1]); orig.px.assign(o2.px.size(), 0);
     for (int y = 0; y < orig.h; y++) memcpy(&orig.px[y * orig.w * 4], &o2.px[y * o2.w * 4], orig.w * 4);
     Img peq = metade(orig);
-    for (int i = 3; i < argc; i++) { if (!wcscmp(argv[i], L"nv12")) g_nv12 = true; if (!wcscmp(argv[i], L"janela")) g_janela = true; if (!wcscmp(argv[i], L"tela")) g_janela = g_naTela = true; }
+    for (int i = 3; i < argc; i++) { if (!wcscmp(argv[i], L"nv12")) g_nv12 = true; if (!wcscmp(argv[i], L"janela")) g_janela = true; if (!wcscmp(argv[i], L"tela")) g_janela = g_naTela = true; if (!wcscmp(argv[i], L"intel")) g_intel = true; }
     printf("entrada: %s\n", g_nv12 ? "NV12" : "BGRA");
     // placa NVIDIA
     IDXGIFactory1 *fab = nullptr; CreateDXGIFactory1(IID_PPV_ARGS(&fab));
     IDXGIAdapter1 *ad = nullptr, *nv = nullptr;
-    for (UINT i = 0; fab->EnumAdapters1(i, &ad) != DXGI_ERROR_NOT_FOUND; i++) { DXGI_ADAPTER_DESC1 d; ad->GetDesc1(&d); if (d.VendorId == 0x10DE && !nv) { nv = ad; wprintf(L"placa: %s\n", d.Description); } else ad->Release(); }
+    for (UINT i = 0; fab->EnumAdapters1(i, &ad) != DXGI_ERROR_NOT_FOUND; i++) { DXGI_ADAPTER_DESC1 d; ad->GetDesc1(&d); if (d.VendorId == (g_intel ? 0x8086u : 0x10DEu) && !nv) { nv = ad; wprintf(L"placa: %s\n", d.Description); } else ad->Release(); }
     ID3D11Device *dev = nullptr; ID3D11DeviceContext *ctx = nullptr;
     if (FAILED(D3D11CreateDevice(nv, nv ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION, &dev, nullptr, &ctx))) { printf("sem D3D11\n"); return 3; }
     HRESULT hr = 0;

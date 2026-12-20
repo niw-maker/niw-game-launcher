@@ -87,7 +87,7 @@ static DWORD WINAPI escalaAplica(LPVOID p) {
         InterlockedExchange(&g_ov->escala, 0); escalaDevolveJanela();
         return 0;
     }
-    const char *modo = strstr(resp, " ia") ? "IA da NVIDIA" : "aumento comum";
+    const char *modo = strstr(resp, " ia") ? "IA da NVIDIA" : strstr(resp, " intel") ? "super-resolução da Intel" : "rede neural do launcher";
     Sleep(2500); // o jogo leva um tempo para se ajustar à janela nova
     if (ger != g_escGeracao) return 0;
     RECT c; GetClientRect(w, &c);

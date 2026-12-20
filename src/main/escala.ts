@@ -1,7 +1,8 @@
 // Upscale com IA (Niw Escala). O menu dentro do jogo (Shift+F1) pede pelo cano do overlay; o launcher:
 //   - vê se há placa NVIDIA RTX e se a IA de aumento dela (RTX Video Super Resolution) está ligada no driver;
 //   - se estiver desligada, mostra uma janela explicando e, se a pessoa aceitar, liga com permissão de administrador;
-//   - abre o niwescala.exe para o jogo (modo "ia" na RTX, "comum" nas outras placas) e fecha quando o menu desliga.
+//   - abre o niwescala.exe para o jogo e fecha quando o menu desliga. Modo: "ia" (IA da NVIDIA, RTX), "intel"
+//     (super-resolução da Intel, Arc/Iris Xe) ou "rede" (rede neural própria, qualquer placa).
 // O niwescala para sozinho quando a entrada dele fecha (launcher fechou ou caiu); se ele sair com erro, o
 // launcher chama "niwescala --restaura", que devolve o cursor do Windows.
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
@@ -32,6 +33,8 @@ export function lePlacas(saida: string): Placa[] {
 }
 
 export const ehRtx = (p: Placa) => /nvidia/i.test(p.nome) && /\brtx\b/i.test(p.nome);
+// Intel com super-resolução de vídeo de verdade (no UHD 630 testado aqui ela quase não muda a imagem)
+export const ehIntelVsr = (p: Placa) => /intel/i.test(p.nome) && /\barc\b|iris\(r\) xe|iris xe/i.test(p.nome);
 
 // só os dois valores (a chave inteira tem mais de 1 MB e leva ~30 s para listar)
 function regQuery(valor: string): Promise<string> {
@@ -71,7 +74,7 @@ export const TEXTO_PERGUNTA = {
     'O Windows vai pedir permissão de administrador. Dá para desligar depois no próprio Painel da NVIDIA.',
   ],
   sim: 'Ligar (pede administrador)',
-  nao: 'Agora não (usar o aumento comum)',
+  nao: 'Agora não (usar a rede neural do launcher)',
 };
 
 export interface EscalaDeps {
@@ -90,17 +93,19 @@ export class Escala {
 
   ativos(): number[] { return [...this.procs.keys()]; }
 
-  // decide o modo: "ia" (RTX com a IA ligada ou ligada agora) ou "comum"
+  // decide o modo: "ia" (RTX com a IA ligada ou ligada agora), "intel" (Arc/Iris Xe) ou "rede" (as outras)
   private async modo(): Promise<string> {
-    const rtx = (await (this.d.placas ?? placasDoPc)()).filter(ehRtx);
-    if (!rtx.length) return 'comum';
+    const placas = await (this.d.placas ?? placasDoPc)();
+    const rtx = placas.filter(ehRtx);
+    const semIa = placas.some(ehIntelVsr) ? 'intel' : 'rede';
+    if (!rtx.length) return semIa;
     const desligadas = rtx.filter((p) => !p.vsr);
     if (!desligadas.length) return 'ia';
-    if (!(await this.d.pergunta())) return 'comum';
+    if (!(await this.d.pergunta())) return 'rede';
     const ok = await (this.d.ligaVsr ?? ligaVsrComoAdmin)(desligadas.map((p) => p.chave));
-    if (!ok) return 'comum';
+    if (!ok) return 'rede';
     const depois = (await (this.d.placas ?? placasDoPc)()).filter(ehRtx);
-    return depois.some((p) => p.vsr) ? 'ia' : 'comum';
+    return depois.some((p) => p.vsr) ? 'ia' : 'rede';
   }
 
   async liga(idJogo: number, pid: number): Promise<string> {

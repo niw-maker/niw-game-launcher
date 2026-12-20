@@ -6,6 +6,9 @@
 //   ia    — IA de aumento da NVIDIA (RTX Video Super Resolution, RTX 20 ou mais nova), pelo processador de
 //           vídeo do D3D11. O driver só aplica a IA quando a saída é a tela de uma janela (swapchain): por isso
 //           o aumento vai direto para o back buffer.
+//   intel — super-resolução da Intel (placas Intel novas: Arc, Iris Xe), pelo mesmo caminho.
+//   rede  — rede neural própria (rede.h), em compute shaders: qualquer placa (AMD, Intel antigas). Versão
+//           leve nas placas integradas.
 //   comum — aumento comum do processador de vídeo (qualquer placa).
 //
 // Uso: niwescala.exe --pid <pid> | --hwnd <janela>  [--modo ia|comum] [--log arquivo]
@@ -48,6 +51,7 @@ namespace wgc = winrt::Windows::Graphics::Capture;
 namespace wd3d = winrt::Windows::Graphics::DirectX::Direct3D11;
 
 static const GUID NVIDIA_PPE = { 0xd43ce1b3, 0x1f4b, 0x48ac, { 0xba, 0xee, 0xc3, 0xc2, 0x53, 0x75, 0xe6, 0xf7 } };
+static const GUID INTEL_VPE = { 0xedd1d4b9, 0x8659, 0x4cbc, { 0xa4, 0xd6, 0x98, 0x31, 0xa2, 0x16, 0x3a, 0xc3 } };
 
 // ---------------------------------------------------------------- registro
 static FILE *g_log;
@@ -120,7 +124,7 @@ struct Escala {
     winrt::com_ptr<ID3D11VideoProcessorInputView> vi;
     winrt::com_ptr<ID3D11VideoProcessorOutputView> vo;
     UINT ew = 0, eh = 0, sw = 0, sh = 0;
-    bool ia = false, iaOk = false;
+    bool ia = false, iaOk = false, intel = false;
 };
 
 static bool preparaEscala(Escala &e, ID3D11Device *dev, ID3D11Texture2D *ent, ID3D11Texture2D *bb, UINT ew, UINT eh, UINT sw, UINT sh, const RECT &dest) {
@@ -152,6 +156,14 @@ static bool preparaEscala(Escala &e, ID3D11Device *dev, ID3D11Texture2D *ent, ID
         HRESULT hr = vc->VideoProcessorSetStreamExtension(vp, 0, &NVIDIA_PPE, sizeof ext, &ext);
         e.iaOk = SUCCEEDED(hr);
         logf_("IA da NVIDIA %s (0x%08lX)", e.iaOk ? "ligada" : "recusada pelo driver", (unsigned long)hr);
+    } else if (e.intel) {
+        // Intel VSR (como no mpv): versão 3, modo pré-processamento e escala VSR
+        struct { UINT funcao; const void *param; } ext; UINT ver = 3, modo = 1, esc = 2;
+        ext = { 0x1, &ver }; HRESULT hr = vc->VideoProcessorSetOutputExtension(vp, &INTEL_VPE, sizeof ext, &ext);
+        if (SUCCEEDED(hr)) { ext = { 0x20, &modo }; hr = vc->VideoProcessorSetOutputExtension(vp, &INTEL_VPE, sizeof ext, &ext); }
+        if (SUCCEEDED(hr)) { ext = { 0x37, &esc }; hr = vc->VideoProcessorSetStreamExtension(vp, 0, &INTEL_VPE, sizeof ext, &ext); }
+        e.iaOk = SUCCEEDED(hr);
+        logf_("super-resolução da Intel %s (0x%08lX)", e.iaOk ? "ligada" : "recusada pelo driver", (unsigned long)hr);
     }
     e.ew = ew; e.eh = eh; e.sw = sw; e.sh = sh;
     return true;
@@ -225,19 +237,26 @@ static bool preparaDesenho(ID3D11Device *dev, ID3D11Texture2D *bb, Desenho &d) {
     dev->CreateSamplerState(&sm, d.amostra.put());
     return SUCCEEDED(dev->CreateRenderTargetView(bb, nullptr, d.rtv.put()));
 }
-static void desenhaCursor(ID3D11DeviceContext *ctx, Desenho &d, CursorTex &c, float x, float y, UINT sw, UINT sh) {
-    float x0 = x - c.hx, y0 = y - c.hy;
-    float r[4] = { x0 / sw * 2 - 1, 1 - y0 / sh * 2, (x0 + c.w) / sw * 2 - 1, 1 - (y0 + c.alt) / sh * 2 };
+// retângulo (x0,y0)-(x1,y1) em pixels da tela com a textura; mistura = transparência (cursor)
+static void desenhaTextura(ID3D11DeviceContext *ctx, Desenho &d, ID3D11ShaderResourceView *srv, float x0, float y0, float x1, float y1, UINT sw, UINT sh, bool mistura) {
+    float r[4] = { x0 / sw * 2 - 1, 1 - y0 / sh * 2, x1 / sw * 2 - 1, 1 - y1 / sh * 2 };
     ctx->UpdateSubresource(d.cb.get(), 0, nullptr, r, 0, 0);
     D3D11_VIEWPORT vp = { 0, 0, (float)sw, (float)sh, 0, 1 };
-    ID3D11RenderTargetView *rtv = d.rtv.get(); ID3D11Buffer *cb = d.cb.get(); ID3D11ShaderResourceView *srv = c.srv.get(); ID3D11SamplerState *sm = d.amostra.get();
-    ctx->OMSetRenderTargets(1, &rtv, nullptr); ctx->OMSetBlendState(d.mistura.get(), nullptr, 0xFFFFFFFF);
+    ID3D11RenderTargetView *rtv = d.rtv.get(); ID3D11Buffer *cb = d.cb.get(); ID3D11SamplerState *sm = d.amostra.get();
+    ctx->OMSetRenderTargets(1, &rtv, nullptr); ctx->OMSetBlendState(mistura ? d.mistura.get() : nullptr, nullptr, 0xFFFFFFFF);
     ctx->RSSetViewports(1, &vp); ctx->IASetInputLayout(nullptr); ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
     ctx->VSSetShader(d.vs.get(), nullptr, 0); ctx->VSSetConstantBuffers(0, 1, &cb);
     ctx->PSSetShader(d.ps.get(), nullptr, 0); ctx->PSSetShaderResources(0, 1, &srv); ctx->PSSetSamplers(0, 1, &sm);
     ctx->Draw(4, 0);
+    ID3D11ShaderResourceView *nenhum = nullptr; ctx->PSSetShaderResources(0, 1, &nenhum);
     ID3D11RenderTargetView *nada = nullptr; ctx->OMSetRenderTargets(1, &nada, nullptr);
 }
+static void desenhaCursor(ID3D11DeviceContext *ctx, Desenho &d, CursorTex &c, float x, float y, UINT sw, UINT sh) {
+    float x0 = x - c.hx, y0 = y - c.hy;
+    desenhaTextura(ctx, d, c.srv.get(), x0, y0, x0 + c.w, y0 + c.alt, sw, sh, true);
+}
+
+#include "rede.h"
 
 // o cursor de verdade é escondido e preso enquanto a imagem aumentada está na tela; sempre devolvido ao sair
 static bool g_cursorEscondido, g_cursorPreso;
@@ -271,7 +290,7 @@ int wmain(int argc, wchar_t **argv) {
     winrt::init_apartment(winrt::apartment_type::multi_threaded);
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     DWORD pid = 0; HWND jogo = nullptr; std::wstring modo = L"ia", foto; RECT saidaTeste = {}; bool temSaida = false; int segundos = 0;
-    POINT cursorTeste = { -1, -1 };
+    POINT cursorTeste = { -1, -1 }; bool forcaLeve = false;
     // --restaura: devolve o cursor do sistema (usado pelo launcher se o Niw Escala fechar de um jeito errado)
     if (argc > 1 && !wcscmp(argv[1], L"--restaura")) { MagInitialize(); MagShowSystemCursor(TRUE); ClipCursor(nullptr); MagUninitialize();
         FILE *f = nullptr; int v = 0; if (!_wfopen_s(&f, arqVelocidade().c_str(), L"r") && f) { if (fscanf_s(f, "%d", &v) == 1 && v > 0) SystemParametersInfoW(SPI_SETMOUSESPEED, 0, (PVOID)(INT_PTR)v, 0); fclose(f); DeleteFileW(arqVelocidade().c_str()); }
@@ -284,6 +303,7 @@ int wmain(int argc, wchar_t **argv) {
         else if (a == L"--log") { _wfopen_s(&g_log, v, L"ab"); i++; }
         else if (a == L"--foto") { foto = v; i++; }
         else if (a == L"--segundos") { segundos = _wtoi(v); i++; }
+        else if (a == L"--leve") forcaLeve = true;
         else if (a == L"--cursor-teste") { swscanf_s(v, L"%ld,%ld", &cursorTeste.x, &cursorTeste.y); i++; }
         else if (a == L"--saida") { int x, y, w, h; if (swscanf_s(v, L"%d,%d,%d,%d", &x, &y, &w, &h) == 4) { saidaTeste = { x, y, x + w, y + h }; temSaida = true; } i++; }
     }
@@ -313,10 +333,11 @@ int wmain(int argc, wchar_t **argv) {
     // placa: a da NVIDIA para a IA; senão a padrão
     winrt::com_ptr<IDXGIFactory1> fab; CreateDXGIFactory1(IID_PPV_ARGS(fab.put()));
     winrt::com_ptr<IDXGIAdapter1> placa;
-    if (modo == L"ia") {
+    if (modo == L"ia" || modo == L"intel") {
+        UINT fab_ = modo == L"ia" ? 0x10DE : 0x8086;
         winrt::com_ptr<IDXGIAdapter1> a;
-        for (UINT i = 0; fab->EnumAdapters1(i, a.put()) != DXGI_ERROR_NOT_FOUND; i++) { DXGI_ADAPTER_DESC1 d; a->GetDesc1(&d); if (d.VendorId == 0x10DE) { placa = a; break; } a = nullptr; }
-        if (!placa) { logf_("sem placa NVIDIA: modo comum"); modo = L"comum"; }
+        for (UINT i = 0; fab->EnumAdapters1(i, a.put()) != DXGI_ERROR_NOT_FOUND; i++) { DXGI_ADAPTER_DESC1 d; a->GetDesc1(&d); if (d.VendorId == fab_) { placa = a; break; } a = nullptr; }
+        if (!placa) { logf_("placa da IA não encontrada: modo rede"); modo = L"rede"; }
     }
     winrt::com_ptr<ID3D11Device> dev; winrt::com_ptr<ID3D11DeviceContext> ctx;
     if (FAILED(D3D11CreateDevice(placa.get(), placa ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT, nullptr, 0, D3D11_SDK_VERSION, dev.put(), nullptr, ctx.put()))) { logf_("não consegui criar o Direct3D 11"); return 3; }
@@ -354,7 +375,15 @@ int wmain(int argc, wchar_t **argv) {
     sessao.StartCapture();
     logf_("capturando a janela do jogo (%dx%d) para a tela %ux%u, modo %ls", tam.Width, tam.Height, sw, sh, modo.c_str());
 
-    Escala e; e.ia = modo == L"ia";
+    Escala e; e.ia = modo == L"ia"; e.intel = modo == L"intel";
+    // rede neural: versão leve em placa integrada (pouca memória própria)
+    Rede rede; bool usaRede = modo == L"rede";
+    if (usaRede) {
+        DXGI_ADAPTER_DESC dd2 = {}; da->GetDesc(&dd2);
+        bool leve = dd2.DedicatedVideoMemory < (512ull << 20) || forcaLeve;
+        if (!preparaRede(dev.get(), rede, leve ? &REDE_LEVE : &REDE_FORTE)) { logf_("rede neural não preparada: modo comum"); usaRede = false; modo = L"comum"; }
+        else logf_("rede neural %s (%d canais) na placa %ls", leve ? "leve" : "forte", rede.pr->canais, dd2.Description);
+    }
     dev.as(e.vd); ctx.as(e.vc);
     winrt::com_ptr<ID3D11Texture2D> ent; // área da janela do jogo, sem as bordas
     Desenho des; bool temDesenho = preparaDesenho(dev.get(), bb.get(), des);
@@ -407,15 +436,23 @@ int wmain(int argc, wchar_t **argv) {
             double k = std::min((double)sw / ew, (double)sh / eh);
             LONG dw = (LONG)(ew * k + 0.5), dh = (LONG)(eh * k + 0.5);
             dest = { (LONG)(sw - dw) / 2, (LONG)(sh - dh) / 2, (LONG)(sw - dw) / 2 + dw, (LONG)(sh - dh) / 2 + dh }; kEsc = k;
-            if (!preparaEscala(e, dev.get(), ent.get(), bb.get(), ew, eh, sw, sh, dest)) { logf_("o processador de vídeo recusou %ux%u -> %ux%u", ew, eh, sw, sh); return 6; }
+            if (usaRede) { if (!tamanhoRede(dev.get(), rede, ent.get(), ew, eh)) { logf_("rede neural: sem memória para %ux%u", ew, eh); return 6; } e.ew = ew; e.eh = eh; }
+            else if (!preparaEscala(e, dev.get(), ent.get(), bb.get(), ew, eh, sw, sh, dest)) { logf_("o processador de vídeo recusou %ux%u -> %ux%u", ew, eh, sw, sh); return 6; }
             logf_("jogo %ux%u aumentado para %ldx%ld (%.2fx)", ew, eh, dw, dh, k);
         }
         D3D11_BOX caixa = { cx, cy, 0, cx + ew, cy + eh, 1 };
         ctx->CopySubresourceRegion(ent.get(), 0, 0, 0, 0, tex.get(), 0, &caixa);
         q.Close();
         }
-        D3D11_VIDEO_PROCESSOR_STREAM st = {}; st.Enable = TRUE; st.pInputSurface = e.vi.get();
-        e.vc->VideoProcessorBlt(e.vp.get(), e.vo.get(), quadros, 1, &st);
+        if (usaRede) {
+            // rede: aumenta 2x e desenha no tamanho final (faixas pretas em volta)
+            rodaRede(ctx.get(), rede);
+            float preto[4] = { 0, 0, 0, 1 }; ctx->ClearRenderTargetView(des.rtv.get(), preto);
+            desenhaTextura(ctx.get(), des, rede.saidaSrv.get(), (float)dest.left, (float)dest.top, (float)dest.right, (float)dest.bottom, sw, sh, false);
+        } else {
+            D3D11_VIDEO_PROCESSOR_STREAM st = {}; st.Enable = TRUE; st.pInputSurface = e.vi.get();
+            e.vc->VideoProcessorBlt(e.vp.get(), e.vo.get(), quadros, 1, &st);
+        }
         // cursor: posição dentro do jogo levada para a imagem aumentada
         if (temDesenho && ent) {
             POINT o = { 0, 0 }; ClientToScreen(jogo, &o);
