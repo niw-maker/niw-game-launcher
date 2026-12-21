@@ -2,7 +2,7 @@
 // registrada ANTES de o jogo abrir, então o launcher a registra no Windows do usuário (HKCU, como o
 // RivaTuner, o OBS e a Steam fazem com as delas). Ela só liga nos jogos da lista jogos.txt (biblioteca,
 // sem VAC, sem anti-cheat, sem "desligado"); em qualquer outro programa só repassa as chamadas.
-// Com o contador desligado o registro é apagado.
+// Sem nenhum jogo liberado (contador global desligado e nenhum jogo com overlay ligado ou "sempre assim") o registro é apagado.
 import { execFile } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -49,7 +49,20 @@ export class CamadaVulkan {
 
   private async passo() {
     const ov = this.niw.overlay();
-    if (!ov.fps) { for (const m of this.manifestos()) await this.registro.tira(m); return; }
+    const linhas = [`fps=${ov.fps ? 1 : 0}`, `pos=${ov.pos}`, `log=${this.logDir}`];
+    let liberados = 0;
+    for (const r of this.db.rawGames()) {
+      const pasta = r.install_dir ? String(r.install_dir) : null;
+      if (!pasta || r.missing || isTooBroad(pasta) || !existsSync(pasta)) continue;
+      if (!this.niw.overlayLigado(r)) continue; // barato: evita a consulta de VAC dos jogos que nem entrariam
+      const porque = await this.anexador.motivo(r, join(pasta, 'jogo.exe'));
+      if (porque) continue;
+      // jogo=id|pasta|minutos|nome|fps: o último é o contador visível neste jogo (o que ele guardou ou o global)
+      const i = this.niw.infoMenu(r), fps = this.niw.overlayJogo(Number(r.id)).lembrar?.fps ?? ov.fps;
+      linhas.push(`jogo=${r.id}|${pasta}|${i.NIWINPUT_MINUTOS}|${i.NIWINPUT_JOGO}|${fps ? 1 : 0}`);
+      liberados++;
+    }
+    if (!liberados) { for (const m of this.manifestos()) await this.registro.tira(m); return; }
     // cópia numa pasta fixa: a versão portátil do launcher roda de uma pasta temporária que muda
     for (const arq of ['x64', 'x86'] as const) {
       const de = join(this.resDir, arq, 'niwvk.dll'), dir = join(this.destino, arq), para = join(dir, 'niwvk.dll');
@@ -58,13 +71,6 @@ export class CamadaVulkan {
       const igual = existsSync(para) && statSync(para).size === statSync(de).size && statSync(para).mtimeMs >= statSync(de).mtimeMs;
       if (!igual) { try { copyFileSync(de, para); } catch { /* em uso por um jogo aberto: fica a anterior */ } }
       writeFileSync(join(dir, 'niwvk.json'), manifesto(arq));
-    }
-    const linhas = ['fps=1', `pos=${ov.pos}`, `log=${this.logDir}`];
-    for (const r of this.db.rawGames()) {
-      const pasta = r.install_dir ? String(r.install_dir) : null;
-      if (!pasta || r.missing || isTooBroad(pasta) || !existsSync(pasta)) continue;
-      const porque = await this.anexador.motivo(r, join(pasta, 'jogo.exe'));
-      if (!porque) { const i = this.niw.infoMenu(r); linhas.push(`jogo=${r.id}|${pasta}|${i.NIWINPUT_MINUTOS}|${i.NIWINPUT_JOGO}`); }
     }
     mkdirSync(this.logDir, { recursive: true });
     writeFileSync(join(this.destino, 'jogos.txt'), linhas.join('\r\n') + '\r\n', 'utf8');

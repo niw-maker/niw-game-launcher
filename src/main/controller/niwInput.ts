@@ -4,7 +4,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { NiwInputLeitura, NiwInputModo, NiwInputPadrao, NiwInputStatus, OverlayConfig } from '@shared/types';
+import type { NiwInputLeitura, NiwInputModo, NiwInputPadrao, NiwInputStatus, OverlayConfig, OverlayJogo, OverlayJogoEstado, OverlayLembrar, OverlayModo } from '@shared/types';
 import type { Db, GameRow } from '../db';
 import { readPe } from './pe';
 import { appIdReal, mapaOficial } from './steamInputMapa';
@@ -32,6 +32,56 @@ export class NiwInput {
 
   overlay(): OverlayConfig { return { fps: false, pos: 0, ...this.db.getSetting<Partial<OverlayConfig>>('overlay', {}) }; }
   setOverlay(v: Partial<OverlayConfig>) { this.db.setSetting('overlay', { ...this.overlay(), ...v }); }
+
+  // ---- overlay por jogo (contador, menu Shift+F1, upscale): modo próprio e "Abrir este jogo sempre assim"
+  private overlaysJogos(): Record<string, OverlayJogo> { return this.db.getSetting<Record<string, OverlayJogo>>('overlayJogos', {}); }
+
+  overlayJogo(id: number): OverlayJogo {
+    const o = this.overlaysJogos()[id];
+    return { modo: o?.modo ?? 'padrao', lembrar: o?.lembrar ?? null };
+  }
+
+  private gravaOverlayJogo(id: number, o: OverlayJogo) {
+    const m = this.overlaysJogos();
+    if (o.modo === 'padrao' && !o.lembrar) delete m[id]; else m[id] = o;
+    this.db.setSetting('overlayJogos', m);
+  }
+
+  setOverlayModo(id: number, modo: OverlayModo) { this.gravaOverlayJogo(id, { ...this.overlayJogo(id), modo }); }
+
+  /** Guarda (ou, com null, esquece) o que o jogo abre sozinho: contador, canto, upscale, geração de quadros e fator. */
+  setLembrar(id: number, l: OverlayLembrar | null) { this.gravaOverlayJogo(id, { ...this.overlayJogo(id), lembrar: l }); }
+
+  /** O launcher entra neste jogo com o overlay? 'desligado' nunca; 'ligado' sempre; padrão: contador global ligado (ou jogo com "sempre assim") e Niw Input não desligado. */
+  overlayLigado(r: GameRow): boolean {
+    const o = this.overlayJogo(Number(r.id));
+    if (o.modo === 'desligado') return false;
+    if (o.modo === 'ligado') return true;
+    return (this.overlay().fps || o.lembrar != null) && this.modo(Number(r.id)) !== 'desligado';
+  }
+
+  /** Situação do overlay do jogo para a tela dele: ligado e, quando não entra (ou entra com ressalva), o porquê. */
+  overlayEstado(r: GameRow): OverlayJogoEstado {
+    const id = Number(r.id), cfg = this.overlayJogo(id);
+    // com o controle ligado a DLL entra de qualquer jeito: o menu Shift+F1 vale, só o modo "desligado" tira o overlay
+    const pelaDll = cfg.modo !== 'desligado' && this.ligado(r) && !this.overlayLigado(r);
+    const ligado = this.overlayLigado(r) || pelaDll;
+    let motivo: string | undefined;
+    if (pelaDll) return { cfg, ligado, motivo: 'O contador começa escondido (Shift+F2 mostra); o menu Shift+F1 funciona porque o Niw Input está ligado.' };
+    const exe = r.exe_path ? String(r.exe_path) : '';
+    const pastas = [exe ? dirname(exe) : null, r.install_dir ? String(r.install_dir) : null].filter((x): x is string => !!x);
+    if (cfg.modo === 'padrao' && !ligado) motivo = this.modo(id) === 'desligado' && (this.overlay().fps || cfg.lembrar) ? 'Segue o Niw Input, que está desligado neste jogo.' : 'O contador de FPS está desligado nas Configurações.';
+    else if (ligado && !this.ligado(r) && pastas.some((p) => temAntiCheat(p))) motivo = 'Este jogo tem anti-cheat na pasta: o launcher não entra nele (jogo aberto sem o Niw Input).';
+    return { cfg, ligado, motivo };
+  }
+
+  /** Variáveis do ambiente para as opções do jogo: contador (visível e canto) e, com "sempre assim", o upscale. */
+  ambienteOverlay(r: GameRow): Record<string, string> {
+    const ov = this.overlay(), l = this.overlayJogo(Number(r.id)).lembrar;
+    const env: Record<string, string> = { NIWINPUT_FPS: (l?.fps ?? ov.fps) ? '1' : '0', NIWINPUT_FPS_POS: String(l?.pos ?? ov.pos) };
+    if (l) { env.NIWINPUT_LEMBRAR = '1'; env.NIWINPUT_ESCALA = !l.escala ? '0' : l.quadros ? '2' : '1'; env.NIWINPUT_ESCALA_FATOR = String(l.fator); }
+    return env;
+  }
 
   /** Nome, número e minutos jogados antes desta sessão, para o menu do overlay (Shift+F1). */
   infoMenu(r: GameRow): { NIWINPUT_JOGO: string; NIWINPUT_ID: string; NIWINPUT_MINUTOS: string } {
@@ -63,10 +113,11 @@ export class NiwInput {
   /** Como abrir o exe com o Niw Input (null = abrir normal). */
   async wrap(r: GameRow, exe: string, args: string[], cwd: string): Promise<ExeLaunch | null> {
     if (!/\.exe$/i.test(exe)) return null;
-    // o controle (Niw Input ligado) ou só o contador de FPS; "desligado" no jogo vale para os dois
+    // o controle (Niw Input ligado) ou só o overlay (contador, menu, upscale); "desligado" no jogo vale para os dois
     const controle = this.ligado(r);
-    const ov = this.overlay();
-    const soOverlay = !controle && ov.fps && this.modos()[Number(r.id)] !== 'desligado' && !temAntiCheat(dirname(exe));
+    const soOverlay = !controle && this.overlayLigado(r) && !temAntiCheat(dirname(exe));
+    // overlay desligado de propósito neste jogo (com o controle ligado a DLL entra, mas sem desenhar nada)
+    const semOverlay = this.overlayJogo(Number(r.id)).modo === 'desligado';
     if (!controle && !soOverlay) return null;
     const pe = readPe(exe);
     if (!pe || (pe.arch !== 'x64' && pe.arch !== 'x86')) return null;
@@ -84,13 +135,14 @@ export class NiwInput {
         if (m?.arquivo) siapi = m.arquivo;
       }
     }
-    return {
-      file: iniciar,
-      args: ['--dir', cwd, '--', exe, ...args],
-      env: { ...process.env, NIWINPUT_LOG: log, NIWINPUT_SEM_OVERLAY: this.semOverlay() ? '1' : '0', NIWINPUT_SIAPI: siapi, ...this.infoMenu(r), NIWINPUT_CONTROLE: controle ? '1' : '0', NIWINPUT_FPS: ov.fps ? '1' : '0', NIWINPUT_FPS_POS: String(ov.pos),
-        // jogos Vulkan: a camada do overlay (niwvk.json) entra só neste jogo, pela variável; nada vai para o registro
-        VK_ADD_IMPLICIT_LAYER_PATH: [join(this.resDir, pe.arch), process.env.VK_ADD_IMPLICIT_LAYER_PATH].filter(Boolean).join(';') },
-    };
+    const env: NodeJS.ProcessEnv = { ...process.env, NIWINPUT_LOG: log, NIWINPUT_SEM_OVERLAY: this.semOverlay() ? '1' : '0', NIWINPUT_SIAPI: siapi, ...this.infoMenu(r), NIWINPUT_CONTROLE: controle ? '1' : '0', ...this.ambienteOverlay(r) };
+    if (semOverlay) env.NIWINPUT_OVERLAY = '0'; // a DLL não instala o overlay e a camada Vulkan nem entra (sem o VK_ADD_IMPLICIT_LAYER_PATH)
+    else {
+      // jogos Vulkan: a camada do overlay (niwvk.json) entra só neste jogo, pela variável; nada vai para o registro
+      env.VK_ADD_IMPLICIT_LAYER_PATH = [join(this.resDir, pe.arch), process.env.VK_ADD_IMPLICIT_LAYER_PATH].filter(Boolean).join(';');
+      delete env.NIWINPUT_OVERLAY;
+    }
+    return { file: iniciar, args: ['--dir', cwd, '--', exe, ...args], env };
   }
 
   status(r: GameRow): NiwInputStatus {

@@ -61,7 +61,8 @@ static int larguraDesenho(void) {
 }
 
 static DWORD WINAPI escalaAplica(LPVOID p) {
-    LONG ger = (LONG)(INT_PTR)p;
+    LONG ger = (LONG)((INT_PTR)p >> 1);
+    int automatico = (int)((INT_PTR)p & 1); // 1 = veio do "Abrir sempre assim": se falhar, o desejo guardado fica como está
     HWND w = g_escAntes.w;
     Sleep(400); // o jogo sai da tela cheia no próximo quadro
     if (ger != g_escGeracao || !IsWindow(w)) return 0;
@@ -86,6 +87,7 @@ static DWORD WINAPI escalaAplica(LPVOID p) {
         if (rr < 0) escalaMsg(1, "O launcher precisa estar aberto para o upscale.");
         else escalaMsg(1, "%s", rr ? resp : "O launcher não respondeu.");
         InterlockedExchange(&g_ov->escala, 0); g_ov->escalaQuadros = 0; escalaDevolveJanela();
+        if (!automatico && g_ov->lembrar) guardaEscolhas(0); // o usuário ligou e não deu certo: não deixa "ligado" gravado
         return 0;
     }
     const char *modo = strstr(resp, " ia") ? "IA da NVIDIA" : strstr(resp, " intel") ? "super-resolução da Intel" : "rede neural do launcher";
@@ -97,6 +99,7 @@ static DWORD WINAPI escalaAplica(LPVOID p) {
         // "janela sem borda" não serve: o jogo estica a janela de volta para a tela inteira (visto no Hollow Knight)
         escalaMsg(1, "Este jogo não deixou mudar a janela sozinho. Nas opções de vídeo do jogo escolha Modo janela (Janela sem borda NÃO funciona) e a resolução %dx%d, depois ligue de novo.", tw, th);
         InterlockedExchange(&g_ov->escala, 0); g_ov->escalaQuadros = 0; escalaParaNoLauncher(); escalaDevolveJanela();
+        if (!automatico && g_ov->lembrar) guardaEscolhas(0);
         return 0;
     }
     int bw = larguraDesenho();
@@ -115,7 +118,7 @@ static DWORD WINAPI escalaDesligaThread(LPVOID p) {
     return 0;
 }
 
-static void escalaLiga(int liga) {
+static void escalaLigaEx(int liga, int automatico) {
     LONG ger = InterlockedIncrement(&g_escGeracao);
     HWND w = g_ov->janela ? g_ov->janela : janelaDoJogo();
     if (!w) { escalaMsg(1, "Não achei a janela do jogo."); return; }
@@ -125,10 +128,47 @@ static void escalaLiga(int liga) {
         g_escAntes.w = w;
         InterlockedExchange(&g_ov->escala, 1);
         InterlockedExchange(&g_escPedido, 1);
-        t = CreateThread(NULL, 0, escalaAplica, (LPVOID)(INT_PTR)ger, 0, NULL);
+        t = CreateThread(NULL, 0, escalaAplica, (LPVOID)(INT_PTR)(((INT_PTR)ger << 1) | (automatico ? 1 : 0)), 0, NULL);
     } else {
         InterlockedExchange(&g_ov->escala, 0); g_ov->escalaQuadros = 0; // a chave de gerar quadros volta para desligada
         t = CreateThread(NULL, 0, escalaDesligaThread, NULL, 0, NULL);
     }
+    if (t) CloseHandle(t);
+}
+static void escalaLiga(int liga) { escalaLigaEx(liga, 0); }
+
+// "Abrir este jogo sempre assim": o launcher abre o jogo com NIWINPUT_ESCALA (1 = upscale, 2 = upscale com geração de quadros).
+// Espera o jogo desenhar (primeiro quadro e uns 8 s de quadros seguidos, para passar de telas de carregamento e logos) e liga
+// sozinho, no máximo até 3 minutos depois de a DLL entrar. Se o usuário já ligou antes (pelo menu), não faz nada.
+static DWORD WINAPI escalaAutoThread(LPVOID p) {
+    (void)p;
+    ULONGLONG inicio = GetTickCount64(), seguido = 0;
+    volatile int *total = &g_quadrosTotal;
+    int ultimo = *total;
+    LONG gerIni = g_escGeracao; // se o usuário ligar/desligar o upscale pelo menu, a geração muda e esta thread desiste
+    while (GetTickCount64() - inicio < 180000) {
+        Sleep(500);
+        if (gerIni != g_escGeracao) { logf_("upscale: ligar sozinho cancelado, o usuário mexeu"); return 0; }
+        int agora = *total;
+        if (agora > 0 && agora > ultimo) seguido += 500; else seguido = 0; // parou de desenhar (carregando): recomeça a contar
+        ultimo = agora;
+        if (seguido >= 8000) {
+            // confere de novo logo antes de mexer em qualquer coisa
+            if (gerIni != g_escGeracao) { logf_("upscale: ligar sozinho cancelado, o usuário mexeu"); return 0; }
+            if (!g_ov->escala) {
+                g_ov->escalaQuadros = g_escalaAuto == 2;
+                logf_("upscale: ligado sozinho (Abrir sempre assim)");
+                escalaLigaEx(1, 1);
+            }
+            return 0;
+        }
+    }
+    logf_("upscale: o jogo não desenhou a tempo; não liguei sozinho");
+    return 0;
+}
+
+static void escalaAutoInicia(void) {
+    if (g_escalaAuto <= 0) return;
+    HANDLE t = CreateThread(NULL, 0, escalaAutoThread, NULL, 0, NULL);
     if (t) CloseHandle(t);
 }

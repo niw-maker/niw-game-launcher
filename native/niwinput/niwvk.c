@@ -501,7 +501,9 @@ static volatile LONG g_ativo = -1;
 
 static void decideAtivo(void) {
     if (g_ativo >= 0) return;
-    if (GetEnvironmentVariableW(L"NIWINPUT_FPS", NULL, 0)) { InterlockedExchange(&g_ativo, 1); return; }
+    // overlay desligado para este jogo (o launcher abriu com NIWINPUT_OVERLAY=0): a camada só repassa as chamadas
+    if (envInt(L"NIWINPUT_OVERLAY", 1) == 0) { InterlockedExchange(&g_ativo, 0); return; }
+    if (GetEnvironmentVariableW(L"NIWINPUT_FPS", NULL, 0)) { InterlockedExchange(&g_ativo, 1); return; } // NIWINPUT_FPS=0 também: ligada, contador escondido
     WCHAR lista[MAX_PATH], exe[MAX_PATH];
     HMODULE eu = NULL;
     GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)decideAtivo, &eu);
@@ -510,7 +512,7 @@ static void decideAtivo(void) {
     wcscat_s(lista, MAX_PATH, L"\\jogos.txt");
     GetModuleFileNameW(NULL, exe, MAX_PATH);
     CharLowerW(exe);
-    int ativo = 0, fps = 0, pos = 0; WCHAR logDir[MAX_PATH] = L"", id[32] = L"";
+    int ativo = 0, fps = 0, fpsJogo = -1, pos = 0; WCHAR logDir[MAX_PATH] = L"", id[32] = L"";
     FILE *f = NULL;
     if (_wfopen_s(&f, lista, L"rt, ccs=UTF-8") == 0 && f) {
         WCHAR l[1024];
@@ -524,13 +526,17 @@ static void decideAtivo(void) {
                 if (!barra) continue;
                 *barra = 0;
                 WCHAR *pasta = barra + 1, *minutos = NULL, *nome = NULL;
-                // jogo=id|pasta|minutos|nome (os dois últimos para o menu)
+                // jogo=id|pasta|minutos|nome|fps (minutos e nome para o menu; fps = contador visível neste jogo, se houver)
+                int fpsDoJogo = -1;
                 WCHAR *b2 = wcschr(pasta, L'|');
-                if (b2) { *b2 = 0; minutos = b2 + 1; WCHAR *b3 = wcschr(minutos, L'|'); if (b3) { *b3 = 0; nome = b3 + 1; } }
+                if (b2) {
+                    *b2 = 0; minutos = b2 + 1; WCHAR *b3 = wcschr(minutos, L'|');
+                    if (b3) { *b3 = 0; nome = b3 + 1; WCHAR *b4 = wcschr(nome, L'|'); if (b4) { *b4 = 0; fpsDoJogo = _wtoi(b4 + 1) != 0; } }
+                }
                 CharLowerW(pasta);
                 size_t np = wcslen(pasta);
                 if (np > 3 && !wcsncmp(exe, pasta, np) && (exe[np] == L'\\' || pasta[np - 1] == L'\\')) {
-                    ativo = 1; lstrcpynW(id, l + 5, 32);
+                    ativo = 1; fpsJogo = fpsDoJogo; lstrcpynW(id, l + 5, 32);
                     g_idJogo = _wtoi(id);
                     if (minutos) g_minutosAntes = _wtoi(minutos);
                     if (nome) WideCharToMultiByte(1252, 0, nome, -1, g_nomeJogo, sizeof g_nomeJogo, "?", NULL);
@@ -539,11 +545,13 @@ static void decideAtivo(void) {
         }
         fclose(f);
     }
-    if (ativo && fps) {
-        opt_fps = 1; opt_fpsPos = pos; g_fpsVisivel = 1;
+    if (ativo) {
+        // ligada no jogo listado; o contador aparece conforme o campo do jogo (senão a linha fps= global)
+        int visivel = fpsJogo >= 0 ? fpsJogo : fps;
+        opt_fps = visivel; opt_fpsPos = pos; g_fpsVisivel = visivel;
         if (logDir[0] && id[0]) swprintf_s(g_log, MAX_PATH, L"%s\\%s.log", logDir, id);
     }
-    InterlockedExchange(&g_ativo, ativo && fps);
+    InterlockedExchange(&g_ativo, ativo);
 }
 
 static VKAPI_ATTR VkResult VKAPI_CALL n_CreateInstance(const VkInstanceCreateInfo *ci, const VkAllocationCallbacks *al, VkInstance *inst) {

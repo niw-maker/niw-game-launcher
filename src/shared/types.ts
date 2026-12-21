@@ -274,6 +274,13 @@ export type NiwInputPadrao = 'repacks' | 'todos' | 'nenhum';
 
 /** Overlay dentro do jogo (pela DLL do Niw Input). pos: 0 sup. esquerdo, 1 sup. direito, 2 inf. esquerdo, 3 inf. direito. */
 export interface OverlayConfig { fps: boolean; pos: 0 | 1 | 2 | 3 }
+/** Overlay de um jogo: padrão (segue as Configurações), ligado ou desligado só nele. */
+export type OverlayModo = 'padrao' | 'ligado' | 'desligado';
+/** "Abrir este jogo sempre assim" (menu Shift+F1): o que o jogo abre sozinho nas próximas sessões. fator: 0 Qualidade, 1 Desempenho. */
+export interface OverlayLembrar { fps: boolean; pos: 0 | 1 | 2 | 3; escala: boolean; quadros: boolean; fator: 0 | 1 }
+export interface OverlayJogo { modo: OverlayModo; lembrar: OverlayLembrar | null }
+/** Situação do overlay de um jogo: ligado de verdade (já contando anti-cheat e padrões) e por que não, se for o caso. */
+export interface OverlayJogoEstado { cfg: OverlayJogo; ligado: boolean; motivo?: string }
 export interface NiwInputStatus {
   modo: NiwInputModo | 'padrao';
   ligado: boolean;
@@ -403,6 +410,8 @@ export interface Api {
   niwInputSetPadrao(v: NiwInputPadrao): Promise<NiwInputPadrao>;
   niwInputSemOverlay(v?: boolean): Promise<boolean>;
   overlayConfig(v?: Partial<OverlayConfig>): Promise<OverlayConfig>;
+  overlayJogo(gameId: number): Promise<OverlayJogoEstado | null>;
+  overlayJogoSet(gameId: number, v: { modo?: OverlayModo; esquecer?: true }): Promise<OverlayJogoEstado | null>;
   niwInputTeste(acao: 'iniciar' | 'parar' | 'vibrar'): Promise<{ ok: boolean; message?: string }>;
   sendFeedback(input: { kind: 'bug' | 'sugestao'; text: string; includeTech: boolean }): Promise<void>;
   defenderAdd(path: string): Promise<{ ok: boolean; message: string }>;

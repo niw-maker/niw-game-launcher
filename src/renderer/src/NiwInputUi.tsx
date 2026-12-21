@@ -1,7 +1,7 @@
 // Telas do Niw Input (controle próprio do launcher, sem Steam): painel do jogo e seção das Configurações.
 import { useEffect, useState } from 'react';
-import { CheckCircle2, CircleSlash, Gamepad2, Vibrate } from 'lucide-react';
-import type { Game, NiwInputLeitura, NiwInputPadrao, NiwInputStatus, OverlayConfig } from '@shared/types';
+import { CheckCircle2, CircleSlash, Gamepad2, Gauge, Vibrate } from 'lucide-react';
+import type { Game, NiwInputLeitura, NiwInputPadrao, NiwInputStatus, OverlayConfig, OverlayJogoEstado, OverlayModo } from '@shared/types';
 import { api } from './format';
 
 const PADRAO_TXT: Record<NiwInputPadrao, string> = {
@@ -51,6 +51,57 @@ export function NiwInputJogo({ game, onToast }: { game: Game; onToast: (t: strin
           {u.overlay && <Item ok txt="Camada da Steam mantida fora do jogo" />}
           {u.xboxSistema > 0 && !u.nativo && u.controles.length > 0 && <div className="warn small">O jogo também viu {u.xboxSistema} controle(s) XInput do sistema (de Xbox ou emulado pela Steam). Se aparecer controle duplicado, ligue nas Configurações a opção de manter a camada da Steam fora.</div>}
           {u.injetado && !u.xinput && !u.nativo && !u.siapiUsado && <div className="muted small">Se o controle não funcionar, o jogo pode usar só DirectInput. Use o botão Feedback com o nome do jogo.</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const CANTO_TXT = ['canto superior esquerdo', 'canto superior direito', 'canto inferior esquerdo', 'canto inferior direito'];
+
+const OVERLAY_DESC: Record<OverlayModo, string> = {
+  padrao: 'Padrão: o launcher entra no jogo conforme as Configurações (contador de FPS ligado) ou se o jogo estiver com "Abrir este jogo sempre assim".',
+  ligado: 'Ligado: o contador de FPS, o menu Shift+F1 e o upscale ficam disponíveis neste jogo, mesmo com o contador desligado nas Configurações.',
+  desligado: 'Desligado: nada do launcher entra no jogo (nem contador, nem menu Shift+F1, nem upscale).',
+};
+
+/** Painel "Overlay" na tela do jogo: liga ou desliga o overlay só neste jogo e mostra o "Abrir este jogo sempre assim". */
+export function OverlayJogo({ game, onToast }: { game: Game; onToast: (t: string) => void }) {
+  const [st, setSt] = useState<OverlayJogoEstado | null>(null);
+  // se o resultado vier nulo, mantém o estado anterior (não zera o painel)
+  const atualiza = (p: Promise<OverlayJogoEstado | null>): void => { void p.then((r) => { if (r) setSt(r); }); };
+  useEffect(() => {
+    atualiza(api().overlayJogo(game.id));
+    // a sessão termina: o menu do jogo pode ter guardado escolhas novas
+    return api().onEvent((e) => { if (e.type === 'game-stopped' && e.gameId === game.id) atualiza(api().overlayJogo(game.id)); });
+  }, [game.id]);
+  if (!st) return null;
+  const l = st.cfg.lembrar;
+  return (
+    <div className="niw-card">
+      <div className="row" style={{ gap: 8 }}>
+        <Gauge size={16} />
+        <select value={st.cfg.modo} onChange={async (e) => {
+          const r = await api().overlayJogoSet(game.id, { modo: e.target.value as OverlayModo });
+          if (r) setSt(r);
+          onToast('Vale na próxima vez que o jogo abrir');
+        }}>
+          <option value="padrao">Overlay: padrão</option>
+          <option value="ligado">Overlay: ligado</option>
+          <option value="desligado">Overlay: desligado</option>
+        </select>
+      </div>
+      <div className="muted small">{OVERLAY_DESC[st.cfg.modo]}</div>
+      {st.motivo && <div className="muted small">{st.motivo}</div>}
+      {l && (
+        <div className="niw-ultima">
+          <div className="small muted">Abre sempre com (escolhido no menu Shift+F1 do jogo):</div>
+          <Item ok={l.fps} txt={l.fps ? `Contador de FPS ligado (${CANTO_TXT[l.pos]})` : 'Contador de FPS desligado'} />
+          <Item ok={l.escala} txt={l.escala ? `Upscale ligado (${l.fator ? 'Desempenho' : 'Qualidade'})` : 'Upscale desligado'} />
+          {l.escala && <Item ok={l.quadros} txt={l.quadros ? 'Geração de quadros ligada' : 'Geração de quadros desligada'} />}
+          <div className="row" style={{ marginTop: 6 }}>
+            <button onClick={async () => { const r = await api().overlayJogoSet(game.id, { esquecer: true }); if (r) setSt(r); onToast('O jogo volta a abrir com o padrão'); }}>Esquecer</button>
+          </div>
         </div>
       )}
     </div>
@@ -160,7 +211,7 @@ export function OverlayConfigUi() {
       <h2>Overlay nos jogos — contador de FPS e menu</h2>
       <p className="muted small">
         O launcher desenha o FPS dentro do próprio jogo, então aparece também em tela cheia exclusiva. <b>Shift+F1</b> abre o menu dentro do jogo (mouse, setas ou controle): tempo da sessão, horas totais, relógio, FPS e o canto dele, backup do save na hora e o <b>upscale com IA</b>: o launcher deixa o jogo em janela numa resolução menor e mostra a imagem aumentada pela IA da placa NVIDIA (ou por um aumento comum nas outras placas), em tela cheia. Esc fecha. Durante o jogo, <b>Shift+F2</b> mostra
-        ou esconde o contador. Funciona em janela, sem borda (borderless) e tela cheia, em DirectX 9, 10, 11, 12, OpenGL e Vulkan.
+        ou esconde o contador. Cada jogo tem a própria opção de overlay na tela dele (padrão, ligado ou desligado), e o menu Shift+F1 tem "Abrir este jogo sempre assim": o jogo guarda o contador, o canto e o upscale que você escolheu e já abre assim nas próximas vezes. Funciona em janela, sem borda (borderless) e tela cheia, em DirectX 9, 10, 11, 12, OpenGL e Vulkan.
         Vale para os jogos da biblioteca abertos pelo launcher e também pela Steam ou por atalho: com o launcher aberto (pode estar na
         bandeja), ele entra no jogo alguns segundos depois que o jogo abre, como o RivaTuner. Por segurança ficam de fora jogos com
         anti-cheat (Easy Anti-Cheat, BattlEye…) e jogos da Steam com VAC (ex.: Counter-Strike 2), onde uma DLL de fora pode dar banimento. Para jogos Vulkan abertos pela Steam, o launcher registra a camada do Vulkan no Windows (como o RivaTuner e o OBS); desligar o contador tira o registro.

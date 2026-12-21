@@ -2,7 +2,7 @@
 // processos vê um jogo da biblioteca rodando, o launcher põe a DLL do Niw Input no processo dele, como o
 // RivaTuner faz, e liga só o contador de FPS (o controle fica com quem abriu o jogo).
 // Por segurança fica de fora: jogo com anti-cheat na pasta, jogo da Steam com VAC (DLL de fora pode dar
-// banimento) e jogo com o Niw Input "desligado".
+// banimento) e jogo com o overlay "desligado" (ou o Niw Input "desligado", no modo padrão).
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
@@ -52,8 +52,8 @@ export class AnexadorOverlay {
 
   /** Por que não entrar neste jogo (null = pode entrar). */
   async motivo(r: GameRow, exe: string): Promise<string | null> {
-    if (!this.niw.overlay().fps) return 'contador de FPS desligado';
-    if (this.niw.modo(Number(r.id)) === 'desligado') return 'Niw Input desligado neste jogo';
+    if (this.niw.overlayJogo(Number(r.id)).modo === 'desligado') return 'overlay desligado neste jogo';
+    if (!this.niw.overlayLigado(r)) return this.niw.modo(Number(r.id)) === 'desligado' ? 'Niw Input desligado neste jogo' : 'contador de FPS desligado';
     if (ehAjudante(exe)) return 'processo ajudante';
     const pastas = [dirname(exe), r.install_dir ? String(r.install_dir) : null].filter((x): x is string => !!x);
     if (pastas.some((p) => temAntiCheat(p))) return 'anti-cheat';
@@ -93,9 +93,9 @@ export class AnexadorOverlay {
         const iniciar = join(this.resDir, pe.arch, 'niwinput-iniciar.exe');
         if (!existsSync(iniciar)) continue;
         mkdirSync(this.logDir, { recursive: true });
-        const ov = this.niw.overlay();
-        const info = Object.entries(this.niw.infoMenu(r)).map(([k, v]) => `${k}=${v}`);
-        const cfg = [`NIWINPUT_LOG=${join(this.logDir, `${id}.log`)}`, 'NIWINPUT_FPS=1', `NIWINPUT_FPS_POS=${ov.pos}`, ...info].join('|');
+        // contador visível e canto: o que o jogo guardou ("Abrir este jogo sempre assim") ou o padrão das Configurações
+        const info = Object.entries({ ...this.niw.infoMenu(r), ...this.niw.ambienteOverlay(r) }).map(([k, v]) => `${k}=${v}`);
+        const cfg = [`NIWINPUT_LOG=${join(this.logDir, `${id}.log`)}`, ...info].join('|');
         const out = await this.rodar(iniciar, ['--anexar', String(p.pid), cfg]).catch((e) => `erro=${e?.message ?? e}`);
         if (/erro=/.test(out)) this.log(`${id}:erro`, `${r.name}: ${out.match(/erro=(.*)/)?.[1]}`);
       }

@@ -3,7 +3,7 @@ import type { DailyPlaytime, Game, MetadataCandidate, Session, SteamStatus } fro
 import { api, formatHours, formatLastPlayed, imgUrl } from './format';
 import { SavesPanel } from './SavesPanel';
 import { TagEditor, useTags } from './tagsUi';
-import { NiwInputJogo } from './NiwInputUi';
+import { NiwInputJogo, OverlayJogo } from './NiwInputUi';
 import { DesinstalarModal } from './DesinstalarModal';
 import { SaveAviso } from './SaveAviso';
 import { TempoZerarPainel } from './TempoZerarPainel';
@@ -107,6 +107,8 @@ export function GameDetail({ game, onBack, onChanged, onToast }: Props) {
           <GameTags game={game} onChanged={onChanged} />
           <h3>Controle</h3>
           <NiwInputJogo game={game} onToast={onToast} />
+          <h3>Overlay</h3>
+          <OverlayJogo game={game} onToast={onToast} />
           <h3>Informações</h3>
           <dl>
             <dt>Origem</dt><dd>{{ steam: 'Steam', pasta: 'Pasta vigiada', manual: 'Adicionado à mão', playnite: 'Importado do Playnite' }[game.source]}</dd>

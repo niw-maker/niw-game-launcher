@@ -447,4 +447,5 @@ static void ligaOverlay(void) {
     g_ovLigado = 1;
     HANDLE t = CreateThread(NULL, 0, vigiaGraficos, NULL, 0, NULL);
     if (t) CloseHandle(t);
+    escalaAutoInicia(); // "Abrir este jogo sempre assim": liga o upscale sozinho quando o jogo estiver desenhando
 }

@@ -17,11 +17,14 @@ typedef struct {
     float W, H;                      // tela do último quadro desenhado
     float mx, my; int mouseVisivel;  // cursor em pixels da tela do jogo
     int foco, aperto;                // botão em destaque; botão apertado com o mouse (-1 = nenhum)
-    int nBot; float bot[12][4]; int acaoBot[12];
+    int nBot; float bot[12][4]; int acaoBot[12]; // 12 = máximo de botões na tela (o limite em registra usa o tamanho do vetor)
+    // CUIDADO: campos novos só no fim da struct; a camada Vulkan (niwvk.dll, cópia que pode estar antiga) lê esta struct da niwinput.dll
     // o que é devolvido ao jogo quando o menu fecha
     HWND janela; POINT posAntes; RECT clipJogo; int temClip; HCURSOR cursorJogo; int cursorTrocado;
     // upscale com IA (Niw Escala): ligado, fator (0 = 1,5x, 1 = 2x) e a situação para mostrar no menu
     volatile LONG escala; int escalaFator; int escalaQuadros; char escalaMsg[240]; int escalaMsgCor; // cor: 0 normal, 1 aviso
+    // "Abrir este jogo sempre assim": ligado, o launcher guarda o que o usuário escolhe aqui (contador, canto, upscale)
+    int lembrar;
 } EstadoOv;
 static EstadoOv g_ovLocal;
 static EstadoOv *g_ov = &g_ovLocal;
@@ -39,11 +42,12 @@ static int opt_overlay = 1, opt_fps;
 static WCHAR g_foto[MAX_PATH];
 static WCHAR g_cano[128] = L"\\\\.\\pipe\\niw-game-launcher"; // NIWINPUT_CANO troca (testes não falam com o launcher de verdade)
 static volatile LONG g_rawVisto; // a DLL vê o jogo ler a entrada crua (GetRawInputData): o WM_INPUT pode seguir até o jogo
+static int g_escalaAuto; // NIWINPUT_ESCALA: 0 não liga sozinho, 1 liga o upscale, 2 liga com geração de quadros (escala.c)
 static int g_abrirNoInicio, g_testeClique = -1, g_mouseFixo; // testes: NIWINPUT_MENU=1 (menu aberto) e NIWINPUT_TESTE_CLIQUE=<botão>
 static DWORD WINAPI pedeBackup(LPVOID p);
 static void abreMenu(HWND w);
 
-enum { A_FPS, A_BACKUP, A_FECHAR, A_ESCALA, A_FATOR0, A_FATOR1, A_QUADROS, A_CANTO0 }; // A_CANTO0..+3: canto do contador (0 sup. esq., 1 sup. dir., 2 inf. esq., 3 inf. dir.)
+enum { A_FPS, A_BACKUP, A_FECHAR, A_ESCALA, A_FATOR0, A_FATOR1, A_QUADROS, A_CANTO0, A_LEMBRAR = A_CANTO0 + 4 }; // A_CANTO0..+3: canto do contador (0 sup. esq., 1 sup. dir., 2 inf. esq., 3 inf. dir.)
 
 // texto em UTF-8 escrito no código (comentários e mensagens) para as letras do atlas
 static void cp1252(const char *utf8, char *saida, int tam) {
@@ -62,6 +66,10 @@ static void leInfoJogo(void) {
     if (!InterlockedExchange(&uma, 1)) {
         g_abrirNoInicio = envInt(L"NIWINPUT_MENU", 0);
         g_testeClique = envInt(L"NIWINPUT_TESTE_CLIQUE", -1);
+        // "Abrir este jogo sempre assim": o launcher manda o que o jogo guardou (contador e upscale nas próximas sessões)
+        g_ov->lembrar = envInt(L"NIWINPUT_LEMBRAR", 0) != 0;
+        g_ov->escalaFator = envInt(L"NIWINPUT_ESCALA_FATOR", g_ov->escalaFator) ? 1 : 0;
+        g_escalaAuto = envInt(L"NIWINPUT_ESCALA", 0);
         // teste (fotos do menu): 1 = upscale ligado, 2 = upscale e geração de quadros ligados, sem chamar o launcher
         int te = envInt(L"NIWINPUT_TESTE_ESCALA", 0);
         if (te > 0) { g_ov->escala = 1; g_ov->escalaQuadros = te >= 2; }
@@ -197,6 +205,27 @@ static DWORD WINAPI guardaPosicao(LPVOID p) {
     return 0;
 }
 
+// "Abrir este jogo sempre assim": manda ao launcher o estado de agora (contador, canto, upscale, quadros, fator) ou, com
+// esquecer, o pedido para voltar ao padrão. Só ações do usuário chamam isto (falha automática do upscale não grava).
+// Cada ação cria uma thread e duas podem chegar fora de ordem: o envio é serializado por uma trava e a thread lê o estado
+// ATUAL dentro dela (não o do clique), então o último envio leva sempre o estado mais novo.
+static SRWLOCK g_lembraTrava = SRWLOCK_INIT;
+static DWORD WINAPI mandaLembrar(LPVOID p) {
+    (void)p;
+    char pedido[96], resp[64];
+    AcquireSRWLockExclusive(&g_lembraTrava);
+    if (!g_ov->lembrar) sprintf_s(pedido, sizeof pedido, "lembra %d 0\n", g_idJogo);
+    else sprintf_s(pedido, sizeof pedido, "lembra %d 1 %d %d %d %d %d\n", g_idJogo, g_fpsVisivel ? 1 : 0, opt_fpsPos & 3, g_ov->escala ? 1 : 0, g_ov->escalaQuadros ? 1 : 0, g_ov->escalaFator ? 1 : 0);
+    falaLauncher(pedido, resp, sizeof resp);
+    ReleaseSRWLockExclusive(&g_lembraTrava);
+    return 0;
+}
+static void guardaEscolhas(int esquecer) {
+    if (!g_idJogo || (!esquecer && !g_ov->lembrar)) return;
+    HANDLE t = CreateThread(NULL, 0, mandaLembrar, NULL, 0, NULL);
+    if (t) CloseHandle(t);
+}
+
 static int teclaNova(int vk, int *antes) {
     int agora = (GetAsyncKeyState(vk) & 0x8000) != 0;
     int nova = agora && !*antes;
@@ -274,6 +303,7 @@ static void fechaMenu(void) {
 static void trocaFps(void) {
     LONG v = !g_fpsVisivel; InterlockedExchange(&g_fpsVisivel, v);
     logf_("overlay: contador de FPS %s", v ? "ligado" : "desligado");
+    guardaEscolhas(0);
 }
 
 static void acaoMenu(int a) {
@@ -283,13 +313,21 @@ static void acaoMenu(int a) {
         if (!g_fpsVisivel) InterlockedExchange(&g_fpsVisivel, 1);
         HANDLE t = CreateThread(NULL, 0, guardaPosicao, (LPVOID)(INT_PTR)opt_fpsPos, 0, NULL); if (t) CloseHandle(t);
         logf_("overlay: contador de FPS no canto %d", opt_fpsPos);
+        guardaEscolhas(0);
     } else if (a == A_BACKUP) {
         if (!g_idJogo) mensagemMenu("Backup só para jogos da biblioteca do launcher");
         else { HANDLE t = CreateThread(NULL, 0, pedeBackup, NULL, 0, NULL); if (t) CloseHandle(t); }
     } else if (a == A_FECHAR) fechaMenu();
-    else if (a == A_ESCALA) escalaLiga(!g_ov->escala);
-    else if (a == A_FATOR0 || a == A_FATOR1) { int f = a - A_FATOR0; if (f != g_ov->escalaFator) { g_ov->escalaFator = f; if (g_ov->escala) escalaLiga(1); } }
-    else if (a == A_QUADROS) { if (!g_ov->escala) return; /* trava: precisa do upscale ligado */ g_ov->escalaQuadros = !g_ov->escalaQuadros; if (g_ov->escala) escalaLiga(1); } // reaplica: o launcher reinicia o Niw Escala com o valor novo
+    else if (a == A_ESCALA) { escalaLiga(!g_ov->escala); guardaEscolhas(0); }
+    else if (a == A_FATOR0 || a == A_FATOR1) { int f = a - A_FATOR0; if (f != g_ov->escalaFator) { g_ov->escalaFator = f; if (g_ov->escala) escalaLiga(1); guardaEscolhas(0); } }
+    else if (a == A_QUADROS) { if (!g_ov->escala) return; /* trava: precisa do upscale ligado */ g_ov->escalaQuadros = !g_ov->escalaQuadros; if (g_ov->escala) escalaLiga(1); guardaEscolhas(0); } // reaplica: o launcher reinicia o Niw Escala com o valor novo
+    else if (a == A_LEMBRAR) {
+        if (!g_idJogo) { mensagemMenu("Só para jogos da biblioteca do launcher"); return; }
+        g_ov->lembrar = !g_ov->lembrar;
+        if (g_ov->lembrar) { guardaEscolhas(0); mensagemMenu("Este jogo vai abrir sempre assim"); }
+        else { guardaEscolhas(1); mensagemMenu("O jogo volta a abrir com o padrão"); }
+        logf_("overlay: abrir este jogo sempre assim %s", g_ov->lembrar ? "ligado" : "desligado");
+    }
 }
 
 // cursor em pixels da tela do jogo (a tela pode ter outro tamanho que a área da janela)
@@ -798,10 +836,26 @@ static void montaMenu(void) {
     caixa(0, H - bb, W, H, COR_BARRA);
     caixa(0, H - bb, W, H - bb + 2 * s, COR_LINHA);
     float ty = H - bb + 27 * s, tx = m;
+    // à direita, antes da pílula: "Abrir este jogo sempre assim" + chave (só jogos da biblioteca). Se as dicas não couberem
+    // ao lado, a dica "ou Esc" some.
+    float pilX = W - m - 250 * s, limite = pilX - 20 * s, chX = 0, txtX = 0;
+    if (g_idJogo) {
+        chX = pilX - 32 * s - 54 * s;
+        txtX = chX - 18 * s - larguraU(&g_reg, "Abrir este jogo sempre assim", 20 * s);
+        limite = txtX - 24 * s;
+    }
+    float kw = 18 * s, larguraDicas = 2 * kw + larguraU(&g_neg, "Shift", 17 * s) + larguraU(&g_neg, "F1", 17 * s) + larguraU(&g_neg, "Esc", 17 * s)
+        + larguraU(&g_reg, " + ", 18 * s) + larguraU(&g_reg, "  ou  ", 18 * s) + larguraU(&g_reg, "  fecha o menu", 18 * s) + kw;
+    int comEsc = tx + larguraDicas <= limite;
     tx = tecla("Shift", tx, ty, s); tx = escreveU(&g_reg, " + ", tx, ty + 4 * s, 18 * s, COR_TITULO);
-    tx = tecla("F1", tx, ty, s); tx = escreveU(&g_reg, "  ou  ", tx, ty + 4 * s, 18 * s, COR_TITULO);
-    tx = tecla("Esc", tx, ty, s); escreveU(&g_reg, "  fecha o menu", tx, ty + 4 * s, 18 * s, COR_TITULO);
-    pilula(A_FECHAR, IC_VOLTAR, "Voltar ao jogo", W - m - 250 * s, H - bb + 16 * s, W - m, H - 16 * s, 0, s);
+    tx = tecla("F1", tx, ty, s);
+    if (comEsc) { tx = escreveU(&g_reg, "  ou  ", tx, ty + 4 * s, 18 * s, COR_TITULO); tx = tecla("Esc", tx, ty, s); }
+    escreveU(&g_reg, "  fecha o menu", tx, ty + 4 * s, 18 * s, COR_TITULO);
+    if (g_idJogo) {
+        escreveU(&g_reg, "Abrir este jogo sempre assim", txtX, H - bb + 28 * s, 20 * s, COR_BRANCO);
+        chave(A_LEMBRAR, g_ov->lembrar != 0, chX, H - bb + 27 * s, s);
+    }
+    pilula(A_FECHAR, IC_VOLTAR, "Voltar ao jogo", pilX, H - bb + 16 * s, W - m, H - 16 * s, 0, s);
 }
 
 // cursor do menu (o do Windows fica escondido: em tela cheia exclusiva ele nem sempre aparece)

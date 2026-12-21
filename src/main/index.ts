@@ -28,7 +28,7 @@ import { setExeWrapper } from './launch';
 import { appKey, TagService } from './tags';
 import { AccountGames } from './steam/accountGames';
 import { checkForUpdate, corrigeAtalhos, createShortcuts, downloadAndInstall, portableExe } from './updater';
-import type { DesinstalarOpcoes, DesinstalarResultado, MetadataCandidate, RestoItem, SaveAlerta, UpdateInfo } from '@shared/types';
+import type { DesinstalarOpcoes, DesinstalarResultado, MetadataCandidate, OverlayModo, RestoItem, SaveAlerta, UpdateInfo } from '@shared/types';
 import type { GameRow } from './db';
 import { credenciaisEmbutidas, Igdb } from './metadata/igdb';
 import { readLibraryFolders } from './steam/steamLibrary';
@@ -433,7 +433,12 @@ function registerIpc() {
     // canto do contador escolhido no menu do jogo: vale para os próximos (e para a camada Vulkan)
     niwInput.setOverlay({ pos: pos as 0 | 1 | 2 | 3 });
     void camadaVk.atualizar();
-  }, (p) => (p.liga ? escala.liga(p.id, p.pid, p.quadros) : Promise.resolve(escala.desliga(p.pid))));
+  }, (p) => (p.liga ? escala.liga(p.id, p.pid, p.quadros) : Promise.resolve(escala.desliga(p.pid))), (p) => {
+    // "Abrir este jogo sempre assim" (menu Shift+F1): guarda ou esquece o que o jogo abre sozinho
+    if (!db.rawGame(p.id)) return;
+    niwInput.setLembrar(p.id, p.lembrar);
+    void camadaVk.atualizar();
+  });
   // Vulkan em jogos abertos pela Steam: a camada registrada no Windows, só nos jogos permitidos
   const camadaVk = new CamadaVulkan(db, niwInput, anexador, app.isPackaged ? join(process.resourcesPath, 'niwinput') : join(app.getAppPath(), 'resources', 'niwinput'), join(DATA, 'logs', 'niwinput'));
   setTimeout(() => void camadaVk.atualizar(), 20_000);
@@ -443,6 +448,15 @@ function registerIpc() {
   ipcMain.handle('niwinput:padrao', () => niwInput.padrao());
   ipcMain.handle('niwinput:semOverlay', (_e, v?: boolean) => { if (typeof v === 'boolean') niwInput.setSemOverlay(v); return niwInput.semOverlay(); });
   ipcMain.handle('overlay:config', (_e, v) => { if (v) { niwInput.setOverlay(v); void camadaVk.atualizar(); } return niwInput.overlay(); });
+  ipcMain.handle('overlay:jogo', (_e, id: number) => { const r = db.rawGame(id); return r ? niwInput.overlayEstado(r) : null; });
+  ipcMain.handle('overlay:jogoSet', (_e, id: number, v: { modo?: OverlayModo; esquecer?: true }) => {
+    const r = db.rawGame(id);
+    if (!r) return null;
+    if (v.modo) niwInput.setOverlayModo(id, v.modo);
+    if (v.esquecer) niwInput.setLembrar(id, null);
+    void camadaVk.atualizar();
+    return niwInput.overlayEstado(r);
+  });
   ipcMain.handle('niwinput:setPadrao', (_e, v) => { niwInput.setPadrao(v); return niwInput.padrao(); });
   ipcMain.handle('niwinput:teste', (_e, acao: 'iniciar' | 'parar' | 'vibrar') => {
     try {
