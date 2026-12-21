@@ -78,7 +78,8 @@ static DWORD WINAPI escalaAplica(LPVOID p) {
     escalaMsg(0, "Preparando o upscale (%dx%d)...", tw, th);
     // o launcher abre o Niw Escala (pode mostrar antes a janela que pede para ligar a IA da NVIDIA)
     char ped[80], resp[400];
-    sprintf_s(ped, sizeof ped, "escala liga %d %lu\n", g_idJogo, GetCurrentProcessId());
+    int quadros = g_ov->escalaQuadros != 0;
+    sprintf_s(ped, sizeof ped, "escala liga %d %lu %d\n", g_idJogo, GetCurrentProcessId(), quadros);
     int rr = falaLauncher(ped, resp, sizeof resp);
     if (ger != g_escGeracao) return 0;
     if (rr <= 0 || strncmp(resp, "ok", 2)) {
@@ -100,9 +101,9 @@ static DWORD WINAPI escalaAplica(LPVOID p) {
     }
     int bw = larguraDesenho();
     if (bw > tw + tw / 10)
-        escalaMsg(1, "Ligado (%s), mas o jogo ainda desenha em %d de largura. Para ganhar desempenho, escolha %dx%d nas opções de vídeo do jogo.", modo, bw, tw, th);
+        escalaMsg(1, "Ligado (%s%s), mas o jogo ainda desenha em %d de largura. Para ganhar desempenho, escolha %dx%d nas opções de vídeo do jogo.", modo, quadros ? " com geração de quadros" : "", bw, tw, th);
     else
-        escalaMsg(0, "Ligado: o jogo roda em %dx%d e aparece em %dx%d pela %s.", (int)c.right, (int)c.bottom, mw, mh, modo);
+        escalaMsg(0, "Ligado: o jogo roda em %dx%d e aparece em %dx%d pela %s%s.", (int)c.right, (int)c.bottom, mw, mh, modo, quadros ? " com geração de quadros" : "");
     return 0;
 }
 

@@ -11,16 +11,22 @@
 //           leve nas placas integradas.
 //   comum — aumento comum do processador de vídeo (qualquer placa).
 //
-// Uso: niwescala.exe --pid <pid> | --hwnd <janela>  [--modo ia|comum] [--log arquivo]
-//      testes: [--saida x,y,larg,alt] [--foto arquivo.png] [--segundos N] [--cursor-teste x,y]
+// Geração de quadros (--quadros 2, desligada por padrão): para cada quadro real novo, cria um quadro do meio entre o
+// anterior e o atual (quadros.h, compute shaders, na resolução do jogo, antes do aumento) e mostra: o criado
+// na hora e o real meio intervalo depois — o dobro de FPS na tela. Só liga se o dobro do FPS do jogo couber na
+// taxa do monitor; senão mostra normal.
+//
+// Uso: niwescala.exe --pid <pid> | --hwnd <janela>  [--modo ia|comum] [--log arquivo] [--quadros 2]
+//      testes: [--saida x,y,larg,alt] [--foto arquivo.png] [--segundos N] [--cursor-teste x,y] [--hz N]
 // Mouse: com o jogo na frente, o cursor de verdade fica preso na área do jogo (que está pequena, por baixo) e
 // escondido; o Niw Escala desenha o cursor na posição correspondente da imagem aumentada. Fora do jogo
 // (Alt+Tab), a imagem aumentada some e o cursor volta ao normal. Para parar: evento Local\NiwEscalaParar-<pid>.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <timeapi.h>
 #include <d3d11_4.h>
-#include <dxgi1_2.h>
+#include <dxgi1_3.h>
 #include <dwmapi.h>
 #include <wincodec.h>
 #include <d3dcompiler.h>
@@ -46,6 +52,7 @@
 #pragma comment(lib, "d3dcompiler.lib")
 #pragma comment(lib, "magnification.lib")
 #pragma comment(lib, "gdi32.lib")
+#pragma comment(lib, "winmm.lib")
 
 namespace wgc = winrt::Windows::Graphics::Capture;
 namespace wd3d = winrt::Windows::Graphics::DirectX::Direct3D11;
@@ -257,6 +264,10 @@ static void desenhaCursor(ID3D11DeviceContext *ctx, Desenho &d, CursorTex &c, fl
 }
 
 #include "rede.h"
+#include "quadros.h"
+
+// relógio de alta precisão, em milissegundos
+static double agoraMs() { static LARGE_INTEGER f = [] { LARGE_INTEGER x; QueryPerformanceFrequency(&x); return x; }(); LARGE_INTEGER c; QueryPerformanceCounter(&c); return c.QuadPart * 1000.0 / f.QuadPart; }
 
 // o cursor de verdade é escondido e preso enquanto a imagem aumentada está na tela; sempre devolvido ao sair
 static bool g_cursorEscondido, g_cursorPreso;
@@ -291,6 +302,7 @@ int wmain(int argc, wchar_t **argv) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     DWORD pid = 0; HWND jogo = nullptr; std::wstring modo = L"ia", foto; RECT saidaTeste = {}; bool temSaida = false; int segundos = 0;
     POINT cursorTeste = { -1, -1 }; std::wstring nivelRede; int bancada = 1; // --rede leve|forte|maior e --bancada N (testes)
+    int fatorQuadros = 1; int hzTeste = 0; // --quadros 2 (geração de quadros) e --hz N (testes: taxa do monitor)
     // --restaura: devolve o cursor do sistema (usado pelo launcher se o Niw Escala fechar de um jeito errado)
     if (argc > 1 && !wcscmp(argv[1], L"--restaura")) { MagInitialize(); MagShowSystemCursor(TRUE); ClipCursor(nullptr); MagUninitialize();
         FILE *f = nullptr; int v = 0; if (!_wfopen_s(&f, arqVelocidade().c_str(), L"r") && f) { if (fscanf_s(f, "%d", &v) == 1 && v > 0) SystemParametersInfoW(SPI_SETMOUSESPEED, 0, (PVOID)(INT_PTR)v, 0); fclose(f); DeleteFileW(arqVelocidade().c_str()); }
@@ -305,6 +317,8 @@ int wmain(int argc, wchar_t **argv) {
         else if (a == L"--segundos") { segundos = _wtoi(v); i++; }
         else if (a == L"--rede") { nivelRede = v; i++; }
         else if (a == L"--bancada") { bancada = std::max(1, _wtoi(v)); i++; }
+        else if (a == L"--quadros") { fatorQuadros = std::max(1, _wtoi(v)); i++; }
+        else if (a == L"--hz") { hzTeste = _wtoi(v); i++; }
         else if (a == L"--cursor-teste") { swscanf_s(v, L"%ld,%ld", &cursorTeste.x, &cursorTeste.y); i++; }
         else if (a == L"--saida") { int x, y, w, h; if (swscanf_s(v, L"%d,%d,%d,%d", &x, &y, &w, &h) == 4) { saidaTeste = { x, y, x + w, y + h }; temSaida = true; } i++; }
     }
@@ -318,6 +332,10 @@ int wmain(int argc, wchar_t **argv) {
     if (!pid) GetWindowThreadProcessId(jogo, &pid);
     wchar_t nomeEv[64]; swprintf_s(nomeEv, L"Local\\NiwEscalaParar-%lu", pid);
     HANDLE parar = CreateEventW(nullptr, TRUE, FALSE, nomeEv);
+    // evento nomeado e manual-reset: o niwescala antigo do mesmo jogo o sinaliza ao parar. Se o launcher reinicia o niwescala
+    // (troca de "gerar quadros") e o antigo ainda não soltou o evento, o novo abriria esse evento já sinalizado e pararia na hora.
+    // O novo zera o evento aqui; o launcher também espera o antigo sair antes de abrir o novo.
+    if (parar) ResetEvent(parar);
     // aberto pelo launcher com a entrada ligada a ele: quando o launcher fecha a entrada (ou cai), para
     if (GetFileType(GetStdHandle(STD_INPUT_HANDLE)) == FILE_TYPE_PIPE) {
         HANDLE t = CreateThread(nullptr, 0, [](LPVOID ev) -> DWORD {
@@ -354,9 +372,26 @@ int wmain(int argc, wchar_t **argv) {
     winrt::com_ptr<IDXGIFactory2> f2; da->GetParent(IID_PPV_ARGS(f2.put()));
     DXGI_SWAP_CHAIN_DESC1 sd = {}; sd.Width = sw; sd.Height = sh; sd.Format = DXGI_FORMAT_B8G8R8A8_UNORM; sd.SampleDesc.Count = 1;
     sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT; sd.BufferCount = 2; sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+    // Ritmo da geração de quadros: swapchain com objeto de espera de latência (FRAME_LATENCY_WAITABLE_OBJECT), latência
+    // máxima 1. Antes de montar cada quadro o laço espera esse objeto, que sinaliza quando a placa liberou o buffer
+    // anterior (aprox. a cada vblank): o quadro é montado já para o próximo vblank, sem fila de quadros velhos, e o
+    // ritmo entre o quadro criado e o real depende só do relógio (meio intervalo do jogo). Sem --quadros, nada muda.
+    bool modoQ = fatorQuadros >= 2;
+    if (modoQ) sd.Flags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
     winrt::com_ptr<IDXGISwapChain1> sc;
     HRESULT hr = f2->CreateSwapChainForHwnd(dev.get(), saida, &sd, nullptr, nullptr, sc.put());
     if (FAILED(hr)) { logf_("não consegui criar a tela de saída (0x%08lX)", (unsigned long)hr); return 4; }
+    HANDLE esperaTela = nullptr;
+    if (modoQ) {
+        winrt::com_ptr<IDXGISwapChain2> sc2;
+        if (sc.try_as(sc2)) { sc2->SetMaximumFrameLatency(1); esperaTela = sc2->GetFrameLatencyWaitableObject(); }
+        timeBeginPeriod(1); // Sleep(1) de verdade, para o intervalo entre o quadro criado e o real
+    }
+    // taxa do monitor da saída (para saber se cabe o dobro do FPS do jogo)
+    double hzMonitor = 60;
+    { MONITORINFOEXW mi = { sizeof mi }; DEVMODEW dm = { sizeof dm };
+      if (GetMonitorInfoW(MonitorFromRect(&rs, MONITOR_DEFAULTTONEAREST), &mi) && EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency > 1) hzMonitor = dm.dmDisplayFrequency;
+      if (hzTeste > 0) hzMonitor = hzTeste; }
     winrt::com_ptr<ID3D11Texture2D> bb; sc->GetBuffer(0, IID_PPV_ARGS(bb.put()));
 
     // captura da janela do jogo
@@ -395,6 +430,28 @@ int wmain(int argc, wchar_t **argv) {
     CursorTex cur; HCURSOR cursorRuim = nullptr; /* último cursor que não converteu: não tenta de novo */ RECT dest = {}; double kEsc = 1; bool visivel = true;
     ULONGLONG inicio = GetTickCount64(); int quadros = 0; bool fotoFeita = false;
     ULONGLONG ultimoResumo = inicio; int quadrosResumo = 0;
+    // geração de quadros: dois quadros reais (anterior e atual), pirâmides, medição do tempo na placa
+    Quadros gq; bool qOk = false; winrt::com_ptr<ID3D11Texture2D> jog[2]; winrt::com_ptr<ID3D11ShaderResourceView> jogSrv[2]; winrt::com_ptr<ID3D11RenderTargetView> entRtv;
+    int iB = 0; bool temPir[2] = {}, temReal = false, avisouTaxa = false, geraAtiva = false, gMedindo = false; double tUltimoReal = 0, deltaMs = 0, msGer = 0; int nDelta = 0, nGer = 0, quadrosJogoResumo = 0, quadrosCriados = 0;
+    winrt::com_ptr<ID3D11Query> gqd, gts[2], gev;
+    // proteção para placas fracas: depois de aquecer (a placa sobe o clock), se a média do tempo da geração passar de 8 ms
+    // por quadro criado, desliga a geração (mostra normal). Decide uma vez só. Se a placa não entrega o tempo (visto na
+    // Intel UHD 630: timestamp 0), mede por relógio, esperando a placa terminar (query de evento) nas primeiras amostras.
+    bool gerPesada = false, gerDecidiu = false, gerSemTempo = false; int gAquec = 60, nAutoQ = 0; double msAutoQ = 0;
+    auto gerAmostra = [&](double ms) {
+        if (gerDecidiu) return;
+        if (gAquec > 0) { gAquec--; return; }
+        msAutoQ += ms;
+        if (++nAutoQ >= 90) {
+            double media = msAutoQ / nAutoQ; gerDecidiu = true;
+            if (media > 8.0) { gerPesada = true; logf_("geração de quadros desligada: %.2f ms por quadro criado é pesado para esta placa (limite 8 ms); mostrando normal%s", media, gerSemTempo ? " (medido por relógio, a placa não entrega o tempo)" : ""); }
+            else logf_("geração de quadros: %.2f ms por quadro criado, dentro do limite de 8 ms", media);
+        }
+    };
+    if (modoQ) {
+        if (!preparaQuadros(dev.get(), gq)) { logf_("geração de quadros indisponível nesta placa: segue sem ela"); modoQ = false; }
+        else logf_("geração de quadros ligada (fator %d)", fatorQuadros);
+    }
     for (;;) {
         MSG msg; while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
         if (!IsWindow(jogo)) { logf_("o jogo fechou"); break; }
@@ -406,6 +463,10 @@ int wmain(int argc, wchar_t **argv) {
             bool frente = fp == pid;
             if (frente != visivel) {
                 visivel = frente;
+                // a medição do intervalo entre quadros recomeça, e os quadros acumulados no pool enquanto estava escondido
+                // (chegam em rajada) são descartados, para não contaminar o Δ
+                tUltimoReal = 0; nDelta = 0; deltaMs = 0;
+                if (frente) { while (auto velho = pool.TryGetNextFrame()) velho.Close(); }
                 if (frente) { ShowWindow(saida, SW_SHOWNOACTIVATE); SetWindowPos(saida, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
                 else { ShowWindow(saida, SW_HIDE); soltaCursor(); }
                 logf_("jogo %s", frente ? "na frente: imagem aumentada" : "fora da frente: imagem aumentada escondida");
@@ -416,6 +477,7 @@ int wmain(int argc, wchar_t **argv) {
         wgc::Direct3D11CaptureFrame q{ nullptr };
         if (WaitForSingleObject(chegou, 33) == WAIT_OBJECT_0) q = pool.TryGetNextFrame();
         if (!q && !ent) continue;
+        bool novoReal = false; // chegou um quadro real novo (só na geração de quadros)
         if (q) {
         auto ct = q.ContentSize();
         if (ct.Width != tam.Width || ct.Height != tam.Height) {
@@ -444,11 +506,33 @@ int wmain(int argc, wchar_t **argv) {
             if (usaRede) { if (!tamanhoRede(dev.get(), rede, ent.get(), ew, eh)) { logf_("rede neural: sem memória para %ux%u", ew, eh); return 6; } e.ew = ew; e.eh = eh; }
             else if (!preparaEscala(e, dev.get(), ent.get(), bb.get(), ew, eh, sw, sh, dest)) { logf_("o processador de vídeo recusou %ux%u -> %ux%u", ew, eh, sw, sh); return 6; }
             logf_("jogo %ux%u aumentado para %ldx%ld (%.2fx)", ew, eh, dw, dh, k);
+            if (modoQ) {
+                // geração de quadros: dois quadros reais guardados (anterior e atual) e as texturas de trabalho
+                D3D11_TEXTURE2D_DESC tj = {}; tj.Width = ew; tj.Height = eh; tj.MipLevels = 1; tj.ArraySize = 1; tj.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+                tj.SampleDesc.Count = 1; tj.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+                for (int i = 0; i < 2; i++) { jog[i] = nullptr; jogSrv[i] = nullptr; dev->CreateTexture2D(&tj, nullptr, jog[i].put()); dev->CreateShaderResourceView(jog[i].get(), nullptr, jogSrv[i].put()); }
+                entRtv = nullptr; dev->CreateRenderTargetView(ent.get(), nullptr, entRtv.put());
+                qOk = tamanhoQuadros(dev.get(), gq, ew, eh);
+                if (!qOk) logf_("geração de quadros: sem memória para %ux%u; segue sem ela", ew, eh);
+                else logf_("geração de quadros pronta: %d níveis, monitor a %.0f Hz", gq.niv, hzMonitor);
+                temPir[0] = temPir[1] = false; iB = 0; temReal = false; tUltimoReal = 0; deltaMs = 0; nDelta = 0;
+            }
         }
         D3D11_BOX caixa = { cx, cy, 0, cx + ew, cy + eh, 1 };
-        ctx->CopySubresourceRegion(ent.get(), 0, 0, 0, 0, tex.get(), 0, &caixa);
+        if (modoQ && qOk) {
+            iB = 1 - iB; // o quadro que era o atual vira o anterior
+            ctx->CopySubresourceRegion(jog[iB].get(), 0, 0, 0, 0, tex.get(), 0, &caixa);
+            temPir[iB] = false; temReal = true; novoReal = true; quadrosJogoResumo++;
+            // intervalo entre quadros reais: pelo relógio da própria captura (não pelo nosso), média móvel
+            double t = q.SystemRelativeTime().count() / 10000.0;
+            if (tUltimoReal > 0 && t - tUltimoReal > 0 && t - tUltimoReal < 500) { deltaMs = deltaMs > 0 ? deltaMs * 0.85 + (t - tUltimoReal) * 0.15 : t - tUltimoReal; nDelta++; }
+            tUltimoReal = t;
+        } else ctx->CopySubresourceRegion(ent.get(), 0, 0, 0, 0, tex.get(), 0, &caixa);
         q.Close();
         }
+        // mostra a imagem do jogo que está em `ent`: aumenta (rede ou processador de vídeo), desenha o cursor por cima.
+        // Devolve false se a rede foi trocada (o laço recomeça). Não faz o Present.
+        auto mostraImagem = [&]() -> bool {
         if (usaRede) {
             // rede: aumenta 2x e desenha no tamanho final (faixas pretas em volta)
             if (!tq[0]) {
@@ -477,7 +561,7 @@ int wmain(int argc, wchar_t **argv) {
                                 if (preparaRede(dev.get(), nova, menor) && tamanhoRede(dev.get(), nova, ent.get(), e.ew, e.eh)) {
                                     rede = std::move(nova);
                                     logf_("rede neural: %.2f ms por quadro é pesado para esta placa; trocando pela de %d canais", media, rede.pr->canais);
-                                    medindo = false; continue;
+                                    medindo = false; return false;
                                 }
                                 logf_("rede neural: não consegui trocar pela rede menor; mantendo a atual");
                                 redeAuto = false; // não tenta de novo
@@ -514,12 +598,90 @@ int wmain(int argc, wchar_t **argv) {
                 else cursorRuim = ci.hCursor;
             }
         }
-        quadros++; quadrosResumo++;
-        // a IA leva alguns quadros para entrar
-        if (!foto.empty() && !fotoFeita && quadros >= 60) { salvaPng(dev.get(), ctx.get(), bb.get(), foto.c_str()); fotoFeita = true; }
-        sc->Present(1, 0);
+        return true;
+        };
+        auto apresenta = [&]() {
+            quadros++; quadrosResumo++;
+            // a IA leva alguns quadros para entrar
+            if (!foto.empty() && !fotoFeita && quadros >= 60) { salvaPng(dev.get(), ctx.get(), bb.get(), foto.c_str()); fotoFeita = true; }
+            sc->Present(1, 0);
+        };
+        // espera o relógio chegar em alvo (ms), atendendo as mensagens da janela
+        auto esperaAte = [&](double alvo) {
+            for (;;) {
+                double falta = alvo - agoraMs();
+                if (falta <= 0 || WaitForSingleObject(parar, 0) == WAIT_OBJECT_0) break;
+                MSG m2; while (PeekMessageW(&m2, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m2);
+                if (falta > 2) Sleep(1); else Sleep(0);
+            }
+        };
+        if (modoQ && qOk && temReal) {
+            bool elegivel = false;
+            if (novoReal) {
+                // o dobro do FPS do jogo (com folga de 5%) tem de caber na taxa do monitor; com o jogo parado/lento demais, não gera
+                // (só decide depois de uns 12 intervalos medidos: no começo a captura entrega quadros em rajada)
+                // histerese: liga com 5% de folga; só desliga se o dobro passar da taxa do monitor (não fica piscando perto do limite)
+                if (nDelta >= 12 && deltaMs < 250) {
+                    double dobro = 2.0 * (1000.0 / deltaMs);
+                    geraAtiva = geraAtiva ? dobro <= hzMonitor : dobro * 1.05 <= hzMonitor;
+                } else geraAtiva = false;
+                elegivel = geraAtiva && !gerPesada;
+                if (!geraAtiva && !avisouTaxa && nDelta >= 12) { avisouTaxa = true; logf_("geração de quadros desligada: jogo a %.1f FPS, dobro (%.1f) não cabe no monitor de %.0f Hz; mostrando normal", 1000.0 / deltaMs, 2000.0 / deltaMs, hzMonitor); }
+                if (elegivel) { piramideQuadros(ctx.get(), gq, iB, jogSrv[iB].get()); temPir[iB] = true; }
+            }
+            if (novoReal && elegivel && temPir[1 - iB]) {
+                // quadro criado, mostrado já; o real vem meio intervalo depois
+                if (esperaTela) WaitForSingleObject(esperaTela, 50);
+                bool porRelogio = gerSemTempo && !gerDecidiu;
+                bool mede = gqd && !gMedindo && !gerSemTempo;
+                if (!gqd) { D3D11_QUERY_DESC qd = { D3D11_QUERY_TIMESTAMP_DISJOINT, 0 }; dev->CreateQuery(&qd, gqd.put()); qd.Query = D3D11_QUERY_TIMESTAMP; dev->CreateQuery(&qd, gts[0].put()); dev->CreateQuery(&qd, gts[1].put()); }
+                if (mede) { ctx->Begin(gqd.get()); ctx->End(gts[0].get()); }
+                double tG0 = porRelogio ? agoraMs() : 0;
+                geraQuadro(ctx.get(), gq, 1 - iB, iB, jogSrv[1 - iB].get(), jogSrv[iB].get(), entRtv.get());
+                if (porRelogio) {
+                    // sem timestamp da placa: manda o trabalho e espera ela terminar (só nestas amostras, até decidir)
+                    if (!gev) { D3D11_QUERY_DESC qd = { D3D11_QUERY_EVENT, 0 }; dev->CreateQuery(&qd, gev.put()); }
+                    if (gev) {
+                        ctx->End(gev.get()); ctx->Flush();
+                        BOOL pronto = FALSE; double lim = agoraMs() + 50;
+                        while (ctx->GetData(gev.get(), &pronto, sizeof pronto, 0) != S_OK && agoraMs() < lim) Sleep(0);
+                        gerAmostra(agoraMs() - tG0);
+                    }
+                }
+                if (mede) { ctx->End(gts[1].get()); ctx->End(gqd.get()); gMedindo = true; }
+                double tM = agoraMs();
+                // se a rede foi trocada (auto-ajuste), mostraImagem() devolve false e não há desenho novo: não apresenta
+                if (mostraImagem()) { apresenta(); quadrosCriados++; }
+                // meio intervalo menos meio vblank (o Present pega o vblank seguinte)
+                esperaAte(tM + deltaMs / 2 - 500.0 / hzMonitor);
+                ctx->CopyResource(ent.get(), jog[iB].get());
+                if (mostraImagem()) apresenta();
+            } else {
+                if (novoReal) ctx->CopyResource(ent.get(), jog[iB].get());
+                if (esperaTela) WaitForSingleObject(esperaTela, 50);
+                if (!mostraImagem()) continue;
+                apresenta();
+            }
+            if (gMedindo) {
+                D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj; UINT64 a = 0, b = 0;
+                if (ctx->GetData(gqd.get(), &dj, sizeof dj, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK && ctx->GetData(gts[0].get(), &a, sizeof a, 0) == S_OK && ctx->GetData(gts[1].get(), &b, sizeof b, 0) == S_OK) {
+                    if (!dj.Disjoint && dj.Frequency && b > a) { double ms = (double)(b - a) * 1000.0 / dj.Frequency; msGer += ms; nGer++; gerAmostra(ms); }
+                    else if (!dj.Disjoint) gerSemTempo = true; // a placa não entrega o tempo (frequência ou timestamp 0)
+                    gMedindo = false;
+                }
+            }
+        } else {
+            if (esperaTela) WaitForSingleObject(esperaTela, 50);
+            if (!mostraImagem()) continue;
+            apresenta();
+        }
         if (GetTickCount64() - ultimoResumo > 10000) {
-            logf_("%.1f quadros por segundo na saída", quadrosResumo * 1000.0 / (GetTickCount64() - ultimoResumo));
+            double seg = (GetTickCount64() - ultimoResumo) / 1000.0;
+            logf_("%.1f quadros por segundo na saída", quadrosResumo / seg);
+            if (modoQ && qOk) {
+                logf_("geração de quadros: jogo %.1f FPS, tela %.1f FPS, %d quadros criados, %.2f ms na placa por quadro criado", quadrosJogoResumo / seg, quadrosResumo / seg, quadrosCriados, nGer ? msGer / nGer : 0.0);
+                msGer = 0; nGer = 0; quadrosJogoResumo = 0; quadrosCriados = 0;
+            }
             if (nMs) { logf_("rede neural: %.2f ms por quadro na placa", msRede / nMs / bancada); msRede = 0; nMs = 0; }
             ultimoResumo = GetTickCount64(); quadrosResumo = 0;
         }

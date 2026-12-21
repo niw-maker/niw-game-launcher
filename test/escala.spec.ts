@@ -1,4 +1,5 @@
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { connect } from 'node:net';
 import { join } from 'node:path';
@@ -75,6 +76,109 @@ describe('upscale com IA (Niw Escala)', () => {
     s.paraTudo();
   });
 
+  // processo falso: guarda os argumentos; ao fechar a entrada (stdin.end) sai depois de um tempo, como o niwescala de verdade
+  const falso = () => {
+    const abertos: { args: string[]; p: ChildProcess; saiu: boolean; fechando: boolean }[] = [];
+    const f = { abertos, restauras: 0, codigo: 0, abre: (_exe: string, args: string[]) => {
+      const p = new EventEmitter() as ChildProcess;
+      const reg = { args, p, saiu: false, fechando: false };
+      (p as any).stdin = { end: () => { if (reg.fechando || reg.saiu) return; reg.fechando = true; setTimeout(() => { reg.saiu = true; p.emit('exit', f.codigo); }, 80); } };
+      (p as any).kill = () => { reg.saiu = true; p.emit('exit', 1); };
+      abertos.push(reg);
+      return p;
+    } };
+    return f;
+  };
+  const comFalso = (f: ReturnType<typeof falso>) => new Escala({
+    exe: 'niwescala.exe', logDir: TMP, abre: f.abre, restaura: async () => { f.restauras++; },
+    placas: async () => [{ chave: 'K', nome: 'Intel(R) UHD Graphics 630', vsr: null }], pergunta: async () => false,
+  });
+
+  it('geração de quadros: --quadros 2 vai no processo só quando pedido', async () => {
+    const f = falso();
+    const e = comFalso(f);
+    await e.liga(1, 601, true);
+    await e.liga(1, 602, false);
+    await e.liga(1, 603); // sem o terceiro argumento = desligado
+    expect(f.abertos[0].args).toEqual(expect.arrayContaining(['--quadros', '2']));
+    expect(f.abertos[1].args).not.toContain('--quadros');
+    expect(f.abertos[2].args).not.toContain('--quadros');
+    e.paraTudo();
+  });
+
+  it('trocar a geração de quadros reinicia o processo, esperando o antigo sair; o mesmo valor não reinicia', async () => {
+    const f = falso();
+    const e = comFalso(f);
+    expect(await e.liga(1, 700, false)).toBe('ok rede');
+    expect(await e.liga(1, 700, false)).toBe('ok rede');
+    expect(f.abertos).toHaveLength(1); // mesmo valor: nada novo
+    expect(await e.liga(1, 700, true)).toBe('ok rede'); // modo mantido na troca
+    expect(f.abertos).toHaveLength(2);
+    expect(f.abertos[0].saiu).toBe(true); // o antigo já tinha saído quando o novo abriu
+    expect(f.abertos[1].args).toEqual(expect.arrayContaining(['--quadros', '2']));
+    expect(e.ativos()).toEqual([700]);
+    expect(await e.liga(1, 700, true)).toBe('ok rede');
+    expect(f.abertos).toHaveLength(2);
+    e.paraTudo();
+  });
+
+  it('dois pedidos seguidos com valores diferentes: o último vence, sem processo duplicado', async () => {
+    const f = falso();
+    const e = comFalso(f);
+    await e.liga(1, 800, false);
+    const a = e.liga(1, 800, true);
+    const b = e.liga(1, 800, false); // chega antes de o primeiro terminar
+    await Promise.all([a, b]);
+    const vivos = f.abertos.filter((x) => !x.saiu);
+    expect(vivos).toHaveLength(1);
+    expect(vivos[0].args).not.toContain('--quadros'); // o valor pedido por último
+    const c = e.liga(1, 800, true);
+    const d = e.liga(1, 800, true);
+    await Promise.all([c, d]);
+    const vivos2 = f.abertos.filter((x) => !x.saiu);
+    expect(vivos2).toHaveLength(1);
+    expect(vivos2[0].args).toEqual(expect.arrayContaining(['--quadros', '2']));
+    e.paraTudo();
+  });
+
+  it('desligar durante um reinício: o upscale não volta sozinho', async () => {
+    const f = falso();
+    const e = comFalso(f);
+    await e.liga(1, 810, false);
+    const troca = e.liga(1, 810, true); // começa a reiniciar (espera o antigo sair)
+    await esperar(10);
+    expect(e.desliga(810)).toBe('ok');
+    await troca;
+    await esperar(150);
+    expect(f.abertos.filter((x) => !x.saiu)).toHaveLength(0);
+    expect(e.ativos()).toEqual([]);
+  });
+
+  it('desligar e ligar logo em seguida: o novo só abre depois de o antigo sair', async () => {
+    const f = falso();
+    const e = comFalso(f);
+    await e.liga(1, 820, false);
+    e.desliga(820);
+    const r = await e.liga(1, 820, false);
+    expect(r).toBe('ok rede');
+    expect(f.abertos).toHaveLength(2);
+    expect(f.abertos[0].saiu).toBe(true); // já tinha saído quando o novo abriu
+    expect(f.abertos.filter((x) => !x.saiu)).toHaveLength(1);
+    e.paraTudo();
+  });
+
+  it('o "--restaura" não roda quando a saída é parte de um reinício, e roda numa saída com erro normal', async () => {
+    const f = falso();
+    f.codigo = 1; // o niwescala sai com erro ao fechar
+    const e = comFalso(f);
+    await e.liga(1, 830, false);
+    await e.liga(1, 830, true); // reinício
+    expect(f.restauras).toBe(0);
+    e.desliga(830);
+    await esperar(200);
+    expect(f.restauras).toBe(1);
+  });
+
   it('o cano do overlay entende os pedidos do upscale', async () => {
     const pedidos: PedidoEscala[] = [];
     const nome = `\\\\.\\pipe\\niw-teste-escala-${process.pid}`;
@@ -84,9 +188,14 @@ describe('upscale com IA (Niw Escala)', () => {
       let r = ''; c.on('data', (d) => { r += d.toString('utf8'); }); c.on('end', () => ok(r)); c.on('error', falha);
     });
     expect(await fala('escala liga 7 1234\n')).toBe('ok ia\n');
+    expect(await fala('escala liga 7 1234 1\n')).toBe('ok ia\n');
+    expect(await fala('escala liga 7 1234 0\n')).toBe('ok ia\n');
     expect(await fala('escala desliga 1234\n')).toBe('ok ia\n');
     srv.close();
-    expect(pedidos).toEqual([{ liga: true, id: 7, pid: 1234 }, { liga: false, pid: 1234 }]);
+    expect(pedidos).toEqual([
+      { liga: true, id: 7, pid: 1234, quadros: false }, { liga: true, id: 7, pid: 1234, quadros: true },
+      { liga: true, id: 7, pid: 1234, quadros: false }, { liga: false, pid: 1234 },
+    ]);
   });
 
   // o niwescala de verdade num "jogo" de teste, com a saída fora da tela (não aparece nem mexe no mouse)

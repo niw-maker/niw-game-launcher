@@ -84,10 +84,15 @@ export interface EscalaDeps {
   pergunta: () => Promise<boolean>;            // janela explicando; true = aceitou
   ligaVsr?: (chaves: string[]) => Promise<boolean>;
   extra?: string[];                            // testes: --saida fora da tela etc.
+  abre?: (exe: string, args: string[]) => ChildProcess; // testes: processo falso no lugar do niwescala.exe
+  restaura?: () => Promise<void>;              // testes: no lugar do "niwescala --restaura"
 }
 
 export class Escala {
-  private procs = new Map<number, { p: ChildProcess; modo: string }>();
+  private procs = new Map<number, { p: ChildProcess; modo: string; quadros: boolean; semRestaura: boolean; saiu: Promise<void> }>();
+  private filas = new Map<number, Promise<unknown>>();   // fila de pedidos por pid
+  private ger = new Map<number, number>();               // geração do último pedido por pid
+  private saindo = new Map<number, Promise<void>>();     // processo que o desliga mandou fechar e ainda não saiu
   private perguntando: Promise<string> | null = null;
   constructor(private d: EscalaDeps) {}
 
@@ -108,28 +113,93 @@ export class Escala {
     return depois.some((p) => p.vsr) ? 'ia' : 'rede';
   }
 
-  async liga(idJogo: number, pid: number): Promise<string> {
-    const ja = this.procs.get(pid);
-    if (ja) return `ok ${ja.modo}`;
-    // uma pergunta por vez (dois pedidos seguidos não abrem duas janelas)
-    if (!this.perguntando) this.perguntando = this.modo().finally(() => { this.perguntando = null; });
-    const modo = await this.perguntando;
-    if (this.procs.has(pid)) return `ok ${this.procs.get(pid)!.modo}`;
-    const log = join(this.d.logDir, `escala-${idJogo || pid}.log`);
-    const p = spawn(this.d.exe, ['--pid', String(pid), '--modo', modo, '--log', log, ...(this.d.extra ?? [])], { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
-    p.on('error', () => { if (this.procs.get(pid)?.p === p) this.procs.delete(pid); });
-    p.on('exit', (code) => {
-      if (this.procs.get(pid)?.p === p) this.procs.delete(pid);
-      // saída com erro: devolve o cursor do Windows por garantia
-      if (code !== 0) spawn(this.d.exe, ['--restaura'], { stdio: 'ignore', windowsHide: true }).on('error', () => undefined);
+  // Pedidos do mesmo jogo (pid) andam um de cada vez numa fila, e cada liga/desliga leva um número de geração:
+  // quem ficou velho depois de um await (veio outro pedido depois) é descartado, então o último pedido vence.
+  private fila(pid: number, f: () => Promise<string>): Promise<string> {
+    const r = (this.filas.get(pid) ?? Promise.resolve()).then(f);
+    const cauda = r.catch(() => undefined);
+    this.filas.set(pid, cauda);
+    void cauda.then(() => { if (this.filas.get(pid) === cauda) this.filas.delete(pid); });
+    return r;
+  }
+
+  // roda "niwescala --restaura" (devolve o cursor do Windows) e espera terminar
+  private restaura(): Promise<void> {
+    if (this.d.restaura) return this.d.restaura();
+    return new Promise((ok) => {
+      const t = setTimeout(ok, 3000);
+      const fim = () => { clearTimeout(t); ok(); };
+      spawn(this.d.exe, ['--restaura'], { stdio: 'ignore', windowsHide: true }).on('exit', fim).on('error', fim);
     });
-    this.procs.set(pid, { p, modo });
+  }
+
+  // quadros: geração de quadros (--quadros 2, dobra o FPS na tela). Trocar o valor com o upscale ligado reinicia o niwescala.
+  liga(idJogo: number, pid: number, quadros = false): Promise<string> {
+    const g = (this.ger.get(pid) ?? 0) + 1;
+    this.ger.set(pid, g);
+    return this.fila(pid, () => this.ligaNaFila(idJogo, pid, quadros, g));
+  }
+
+  private async ligaNaFila(idJogo: number, pid: number, quadros: boolean, g: number): Promise<string> {
+    const velho = () => g !== this.ger.get(pid);
+    const resp = () => `ok ${this.procs.get(pid)?.modo ?? 'rede'}`;
+    if (velho()) return resp();
+    // um desliga anterior ainda saindo: espera (o novo não pode apagar o sinal de parar antes de o antigo vê-lo)
+    const saindo = this.saindo.get(pid);
+    if (saindo) { await saindo; if (velho()) return resp(); }
+    const ja = this.procs.get(pid);
+    if (ja && ja.quadros === quadros) return `ok ${ja.modo}`;
+    if (ja) {
+      // valor diferente: fecha o antigo e ESPERA ele sair (o evento de parar é nomeado por pid: abrir o novo antes
+      // faria o novo ver o evento já sinalizado pelo antigo e parar na hora); no máximo 5 s, depois mata.
+      // Sem "--restaura" nessa saída: o processo novo cuida do cursor, e o --restaura rodando junto com ele o atrapalharia.
+      ja.semRestaura = true;
+      ja.p.stdin?.end();
+      const limite = setTimeout(() => ja.p.kill(), 5000);
+      await ja.saiu;
+      clearTimeout(limite);
+      if (this.procs.get(pid) === ja) this.procs.delete(pid);
+      if (velho()) return resp();
+    }
+    // uma pergunta por vez (dois pedidos seguidos não abrem duas janelas)
+    // (na troca de "quadros" o modo já escolhido é mantido: não pergunta de novo)
+    let modo = ja?.modo;
+    if (!modo) {
+      if (!this.perguntando) this.perguntando = this.modo().finally(() => { this.perguntando = null; });
+      modo = await this.perguntando;
+      if (velho()) return resp();
+    }
+    const log = join(this.d.logDir, `escala-${idJogo || pid}.log`);
+    const args = ['--pid', String(pid), '--modo', modo, '--log', log, ...(quadros ? ['--quadros', '2'] : []), ...(this.d.extra ?? [])];
+    const p = this.d.abre ? this.d.abre(this.d.exe, args) : spawn(this.d.exe, args, { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
+    const reg = { p, modo, quadros, semRestaura: false, saiu: undefined as unknown as Promise<void> };
+    // "saiu" só resolve depois do --restaura (se houver), para o próximo processo não abrir junto com ele
+    reg.saiu = new Promise<void>((ok) => {
+      let feito = false;
+      const fim = () => { if (feito) return; feito = true; if (this.procs.get(pid) === reg) this.procs.delete(pid); ok(); };
+      p.on('error', fim);
+      p.on('exit', (code) => {
+        if (this.procs.get(pid) === reg) this.procs.delete(pid);
+        // saída com erro: devolve o cursor do Windows por garantia
+        if (code !== 0 && !reg.semRestaura) void this.restaura().then(fim, fim); else fim();
+      });
+    });
+    this.procs.set(pid, reg);
     return `ok ${modo}`;
   }
 
   desliga(pid: number): string {
+    this.ger.set(pid, (this.ger.get(pid) ?? 0) + 1); // invalida liga em andamento (desliga depois de liga vence)
     const a = this.procs.get(pid);
-    if (a) { a.p.stdin?.end(); this.procs.delete(pid); }
+    if (a) {
+      // desligado no meio de um reinício: não vem processo novo para cuidar do cursor, então a saída com erro volta a restaurar
+      a.semRestaura = false;
+      a.p.stdin?.end(); this.procs.delete(pid);
+      // o próximo liga espera este processo sair de verdade
+      const limite = setTimeout(() => a.p.kill(), 5000);
+      const s = a.saiu.then(() => { clearTimeout(limite); if (this.saindo.get(pid) === s) this.saindo.delete(pid); });
+      this.saindo.set(pid, s);
+    }
     return 'ok';
   }
 

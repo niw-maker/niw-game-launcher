@@ -2,6 +2,29 @@ LIMITAÇÕES DO NIW GAME LAUNCHER (o que ainda não funciona ou tem ressalva)
 Atualizado pelo Claude a cada rodada. Mais recente em cima.
 
 ============================================================
+v0.24.0 — Geração de quadros (21/12/2026)
+============================================================
+Novo no menu do jogo (Shift+F1), cartão do upscale: "Gerar quadros (2x FPS)".
+- Como funciona: o launcher cria um quadro entre cada par de quadros reais do jogo (estimando o movimento),
+  na resolução do jogo e antes do aumento, e mostra os dois na tela. Dobra o FPS que você vê. Roda em qualquer
+  placa (compute shaders D3D11 padrão), não só NVIDIA.
+- Só gera se o dobro do FPS do jogo couber na taxa do monitor (jogo a 30 FPS num monitor de 60 Hz: gera; jogo a
+  50 FPS num monitor de 60 Hz: não gera e mostra normal). Isso é decidido sozinho, com um pouco de histerese.
+- Troca de cena (corte brusco): o quadro novo repete o anterior em vez de inventar uma mistura.
+- Limite do método: HUD, textos e bordas de objetos que se movem rápido podem tremer ou borrar no quadro criado
+  (a estimativa de movimento erra aí). Não dá para eliminar sem acesso ao motor do jogo.
+- Medido em cenas de teste (21/12/2026): câmera lenta e troca de cena saem limpas; em câmera rápida (40 px por
+  quadro) sobra uma faixa de ~20 px nas laterais da tela, onde entra imagem nova que só existe num dos quadros;
+  em volta de um objeto grande andando sobra uma borda de ~10 px. Ainda não testado num jogo de verdade.
+- O fluxo óptico próprio das placas RTX ainda não é usado (só o caminho por compute shader, igual em todas).
+- Custo: ~4 ms por quadro criado a 720p numa RTX 3060. Se a média passar de 8 ms (depois de aquecer a placa), a
+  geração desliga sozinha (mostra normal) e isso fica no log. Se a placa não informar o tempo (aconteceu na
+  Intel UHD 630), o launcher mede por relógio, esperando a placa terminar, nas primeiras amostras.
+- Atraso: soma uns milissegundos de latência, porque o quadro real só sai meio intervalo depois do criado.
+- Só funciona no Modo janela, como o upscale. Ligar ou desligar a opção com o upscale ligado reinicia o Niw Escala
+  (a tela pisca por um instante). A escolha não é lembrada: volta desligada ao reabrir o jogo.
+
+============================================================
 v0.23.0 — Upscale também em placas AMD e Intel (20/12/2026)
 ============================================================
 RESOLVIDO da v0.22.0: placas sem a IA da NVIDIA agora têm um upscale de verdade, não só o aumento comum.

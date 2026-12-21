@@ -1,9 +1,10 @@
 // "Jogo" de teste do Niw Escala: mostra uma imagem reduzida pela metade numa janela (fora da tela) e mexe um
 // quadradinho no canto para a captura do Windows continuar recebendo quadros. Desenha por Direct3D 11, como um
 // jogo: janela GDI inteira fora da tela não é pintada pelo Windows (a captura sairia branca).
-// Uso: teste_jogo.exe <imagem> <segundos>   (escreve o pid e a janela na saída)
+// Uso: teste_jogo.exe <imagem> <segundos> [fps]   (escreve o pid e a janela na saída; com fps, a imagem anda a um FPS fixo)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <timeapi.h>
 #include <wincodec.h>
 #include <cstdio>
 #include <vector>
@@ -13,6 +14,7 @@
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
+#pragma comment(lib, "winmm.lib")
 
 static int W, H; static std::vector<BYTE> g_px; static int g_quadro;
 
@@ -45,9 +47,24 @@ int wmain(int argc, wchar_t **argv) {
     D3D11_SUBRESOURCE_DATA dd = { g_px.data(), (UINT)W * 4, 0 };
     ID3D11Texture2D *img; dev->CreateTexture2D(&td, &dd, &img);
     DWORD ate = GetTickCount() + _wtoi(argv[2]) * 1000;
+    // terceiro argumento (FPS): movimento contínuo a um FPS fixo, para testar a geração de quadros. A imagem anda
+    // 4 pixels por quadro para o lado (dando a volta); o ritmo vem do relógio, não da tela.
+    int fps = argc > 3 ? _wtoi(argv[3]) : 0; LARGE_INTEGER fq, t0; QueryPerformanceFrequency(&fq); QueryPerformanceCounter(&t0);
+    if (fps > 0) timeBeginPeriod(1);
     while (GetTickCount() < ate) {
         MSG m; while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+        if (fps > 0) { // espera a hora do próximo quadro
+            for (;;) { LARGE_INTEGER n; QueryPerformanceCounter(&n); double falta = (double)g_quadro / fps * 1000.0 - (double)(n.QuadPart - t0.QuadPart) * 1000.0 / fq.QuadPart; if (falta <= 0) break; Sleep(falta > 2 ? 1 : 0); }
+        }
         ID3D11Texture2D *bb; sc->GetBuffer(0, __uuidof(ID3D11Texture2D), (void **)&bb);
+        if (fps > 0) {
+            UINT s = (UINT)((g_quadro * 4) % W);
+            D3D11_BOX b1 = { s, 0, 0, (UINT)W, (UINT)H, 1 }, b2 = { 0, 0, 0, s, (UINT)H, 1 };
+            ctx->CopySubresourceRegion(bb, 0, 0, 0, 0, img, 0, &b1);
+            if (s) ctx->CopySubresourceRegion(bb, 0, W - s, 0, 0, img, 0, &b2);
+            bb->Release(); sc->Present(0, 0); g_quadro++;
+            continue;
+        }
         ctx->CopyResource(bb, img);
         // quadradinho que anda (só a primeira linha da imagem; o resto fica igual para comparar)
         static BYTE preto[16] = {}; D3D11_BOX cx = { (UINT)(g_quadro % 20) * 2, 0, 0, (UINT)(g_quadro % 20) * 2 + 4, 1, 1 };

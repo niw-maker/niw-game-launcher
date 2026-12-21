@@ -27,6 +27,19 @@ if ($fxc) {
     $partes += Get-Content $tmp -Raw
   }
   [IO.File]::WriteAllText("$esc\rede_cs.h", "// Gerado pelo build.ps1 (fxc) a partir de rede.hlsl; não editar à mão`r`n" + ($partes -join "`r`n"))
+  # geração de quadros (quadros.hlsl): um shader por etapa; @(nome, entrada, perfil, macros)
+  $partes = @()
+  foreach ($v in @(@('Q_LUMA0', 'luma0', 'cs_5_0', @()), @('Q_LUMAN', 'lumaN', 'cs_5_0', @()), @('Q_GROSSO', 'grosso', 'cs_5_0', @('JANELA=1')),
+                   @('Q_FINO', 'fino', 'cs_5_0', @('JANELA=2', 'SUB=0')), @('Q_FINO0', 'fino', 'cs_5_0', @('JANELA=2', 'SUB=1')),
+                   @('Q_MEDIANA', 'mediana', 'cs_5_0', @()), @('Q_CUSTO', 'custoMed', 'cs_5_0', @()), @('Q_VS', 'vs', 'vs_5_0', @()), @('Q_PS', 'ps', 'ps_5_0', @()))) {
+    $tmp = Join-Path $env:TEMP "niw-$($v[0]).h"
+    $args_ = @('/nologo', '/T', $v[2], '/E', $v[1], '/O3', '/Vn', $v[0], '/Fh', $tmp)
+    foreach ($m in $v[3]) { $args_ += @('/D', $m) }
+    & $fxc.FullName @args_ "$esc\quadros.hlsl" | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "fxc falhou ($($v[0]))" }
+    $partes += Get-Content $tmp -Raw
+  }
+  [IO.File]::WriteAllText("$esc\quadros_cs.h", "// Gerado pelo build.ps1 (fxc) a partir de quadros.hlsl; não editar à mão`r`n" + ($partes -join "`r`n"))
 }
 foreach ($arq in 'x64', 'x86') {
   $saida = Join-Path $raiz "resources\niwinput\$arq"
@@ -36,6 +49,11 @@ foreach ($arq in 'x64', 'x86') {
   if ($arq -eq 'x64') { $cmd += " && cl /nologo /O2 /MT /utf-8 `"$aqui\teste.c`" /Fe:`"$raiz\resources\niwinput\niwinput-teste.exe`"" }
   # Niw Escala (upscale com IA): só 64 bits, roda fora do jogo
   if ($arq -eq 'x64') { $cmd += " && cl /nologo /O2 /MT /EHsc /utf-8 /std:c++20 `"$aqui\..\niwescala\niwescala.cpp`" /Fe:`"$saida\niwescala.exe`"" }
+  # testes do Niw Escala (qualidade da geração de quadros e "jogo" de teste): ficam em native/niwescala/saida/, fora do pacote
+  if ($arq -eq 'x64') {
+    $ts = Join-Path $aqui '..\niwescala\saida'; New-Item -ItemType Directory -Force $ts | Out-Null; $ts = (Resolve-Path $ts).Path
+    $cmd += " && cl /nologo /O2 /MT /EHsc /utf-8 /std:c++20 `"$aqui\..\niwescala\teste_quadros.cpp`" /Fe:`"$ts\niwescala-teste-quadros.exe`" && cl /nologo /O2 /MT /EHsc /utf-8 `"$aqui\..\niwescala\teste_jogo.cpp`" /Fe:`"$ts\niwescala-teste-jogo.exe`""
+  }
   cmd /c $cmd
   if ($LASTEXITCODE -ne 0) { throw "falhou ao compilar ($arq)" }
   Copy-Item "$aqui\niwvk.json" $saida -Force

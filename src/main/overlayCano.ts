@@ -5,8 +5,8 @@ import { createServer, type Server } from 'node:net';
 
 export const CANO_OVERLAY = '\\\\.\\pipe\\niw-game-launcher';
 
-// "escala liga <id do jogo> <pid>" / "escala desliga <pid>": upscale com IA (Niw Escala)
-export type PedidoEscala = { liga: true; id: number; pid: number } | { liga: false; pid: number };
+// "escala liga <id do jogo> <pid> [quadros 0|1]" / "escala desliga <pid>": upscale com IA (Niw Escala); sem o 3º número = 0
+export type PedidoEscala = { liga: true; id: number; pid: number; quadros: boolean } | { liga: false; pid: number };
 
 export function iniciaCanoOverlay(fazBackup: (id: number) => Promise<string>, nome = CANO_OVERLAY, mudaPos?: (pos: number) => void, escala?: (p: PedidoEscala) => Promise<string>): Server {
   const srv = createServer((s) => {
@@ -19,9 +19,9 @@ export function iniciaCanoOverlay(fazBackup: (id: number) => Promise<string>, no
       buf = '';
       let resp: string;
       const b = linha.match(/^backup (\d+)$/), p = linha.match(/^pos ([0-3])$/);
-      const el = linha.match(/^escala liga (\d+) (\d+)$/), ed = linha.match(/^escala desliga (\d+)$/);
+      const el = linha.match(/^escala liga (\d+) (\d+)(?: ([01]))?$/), ed = linha.match(/^escala desliga (\d+)$/);
       if (el || ed) {
-        const ped: PedidoEscala = el ? { liga: true, id: Number(el[1]), pid: Number(el[2]) } : { liga: false, pid: Number(ed![1]) };
+        const ped: PedidoEscala = el ? { liga: true, id: Number(el[1]), pid: Number(el[2]), quadros: el[3] === '1' } : { liga: false, pid: Number(ed![1]) };
         try { resp = escala ? await escala(ped) : 'O launcher não tem o upscale'; } catch (e: any) { resp = `Erro no upscale: ${e?.message ?? e}`; }
       } else if (b) {
         try { resp = await fazBackup(Number(b[1])); } catch (e: any) { resp = `Erro no backup: ${e?.message ?? e}`; }

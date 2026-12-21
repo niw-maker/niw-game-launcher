@@ -433,7 +433,7 @@ function registerIpc() {
     // canto do contador escolhido no menu do jogo: vale para os próximos (e para a camada Vulkan)
     niwInput.setOverlay({ pos: pos as 0 | 1 | 2 | 3 });
     void camadaVk.atualizar();
-  }, (p) => (p.liga ? escala.liga(p.id, p.pid) : Promise.resolve(escala.desliga(p.pid))));
+  }, (p) => (p.liga ? escala.liga(p.id, p.pid, p.quadros) : Promise.resolve(escala.desliga(p.pid))));
   // Vulkan em jogos abertos pela Steam: a camada registrada no Windows, só nos jogos permitidos
   const camadaVk = new CamadaVulkan(db, niwInput, anexador, app.isPackaged ? join(process.resourcesPath, 'niwinput') : join(app.getAppPath(), 'resources', 'niwinput'), join(DATA, 'logs', 'niwinput'));
   setTimeout(() => void camadaVk.atualizar(), 20_000);

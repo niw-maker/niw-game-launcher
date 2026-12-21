@@ -20,7 +20,7 @@ typedef struct {
     // o que é devolvido ao jogo quando o menu fecha
     HWND janela; POINT posAntes; RECT clipJogo; int temClip; HCURSOR cursorJogo; int cursorTrocado;
     // upscale com IA (Niw Escala): ligado, fator (0 = 1,5x, 1 = 2x) e a situação para mostrar no menu
-    volatile LONG escala; int escalaFator; char escalaMsg[240]; int escalaMsgCor; // cor: 0 normal, 1 aviso
+    volatile LONG escala; int escalaFator; int escalaQuadros; char escalaMsg[240]; int escalaMsgCor; // cor: 0 normal, 1 aviso
 } EstadoOv;
 static EstadoOv g_ovLocal;
 static EstadoOv *g_ov = &g_ovLocal;
@@ -42,7 +42,7 @@ static int g_abrirNoInicio, g_testeClique = -1, g_mouseFixo; // testes: NIWINPUT
 static DWORD WINAPI pedeBackup(LPVOID p);
 static void abreMenu(HWND w);
 
-enum { A_FPS, A_BACKUP, A_FECHAR, A_ESCALA, A_FATOR0, A_FATOR1, A_CANTO0 }; // A_CANTO0..+3: canto do contador (0 sup. esq., 1 sup. dir., 2 inf. esq., 3 inf. dir.)
+enum { A_FPS, A_BACKUP, A_FECHAR, A_ESCALA, A_FATOR0, A_FATOR1, A_QUADROS, A_CANTO0 }; // A_CANTO0..+3: canto do contador (0 sup. esq., 1 sup. dir., 2 inf. esq., 3 inf. dir.)
 
 // texto em UTF-8 escrito no código (comentários e mensagens) para as letras do atlas
 static void cp1252(const char *utf8, char *saida, int tam) {
@@ -242,6 +242,7 @@ static void acaoMenu(int a) {
     } else if (a == A_FECHAR) fechaMenu();
     else if (a == A_ESCALA) escalaLiga(!g_ov->escala);
     else if (a == A_FATOR0 || a == A_FATOR1) { int f = a - A_FATOR0; if (f != g_ov->escalaFator) { g_ov->escalaFator = f; if (g_ov->escala) escalaLiga(1); } }
+    else if (a == A_QUADROS) { g_ov->escalaQuadros = !g_ov->escalaQuadros; if (g_ov->escala) escalaLiga(1); } // reaplica: o launcher reinicia o Niw Escala com o valor novo
 }
 
 // cursor em pixels da tela do jogo (a tela pode ter outro tamanho que a área da janela)
@@ -635,7 +636,7 @@ static void montaMenu(void) {
     escreveU(&g_reg, t, W - m - larguraU(&g_reg, t, 19 * s), 58 * s, 19 * s, COR_TITULO);
 
     // cartões
-    float cw = 440 * s, ch = 340 * s, vao = 28 * s;
+    float cw = 440 * s, ch = 372 * s, vao = 28 * s;
     float x0 = (W - 3 * cw - 2 * vao) / 2, y0 = bt + (H - bt - bb - ch) / 2, p = 24 * s;
     // desempenho: FPS agora, chave do contador e o canto dele
     cartao(x0, y0, cw, ch, IC_FPS, "DESEMPENHO", s);
@@ -672,12 +673,15 @@ static void montaMenu(void) {
     // upscale com IA: a imagem do jogo menor, aumentada pelo Niw Escala
     float x2 = x1 + cw + vao;
     cartao(x2, y0, cw, ch, IC_ESCALA, "UPSCALE COM IA", s);
-    ly = y0 + 80 * s;
+    ly = y0 + 72 * s;
     escreveU(&g_reg, "Aumentar a imagem do jogo", x2 + p, ly + 2 * s, 21 * s, COR_BRANCO);
     chave(A_ESCALA, g_ov->escala != 0, x2 + cw - p - 54 * s, ly, s);
-    ly += 58 * s;
+    ly += 52 * s;
+    escreveU(&g_reg, "Gerar quadros (2x FPS)", x2 + p, ly + 2 * s, 21 * s, COR_BRANCO);
+    chave(A_QUADROS, g_ov->escalaQuadros != 0, x2 + cw - p - 54 * s, ly, s);
+    ly += 52 * s;
     escreveU(&g_reg, "Resolução do jogo", x2 + p, ly, 18 * s, COR_TITULO);
-    ly += 30 * s;
+    ly += 28 * s;
     {
         // tamanhos a partir do monitor do jogo
         MONITORINFO mi = { sizeof mi }; int mw = 1920, mh = 1080;
@@ -693,7 +697,7 @@ static void montaMenu(void) {
             sprintf_s(t, sizeof t, "%dx%d", ((int)(mw / fat[k])) & ~1, ((int)(mh / fat[k])) & ~1);
             escreve(&g_reg, t, bx + 14 * s, by + 32 * s, 17 * s, COR_TITULO);
         }
-        ly += 76 * s;
+        ly += 72 * s;
     }
     // situação (ligado, aviso do que fazer no jogo, etc.), em até 4 linhas
     if (g_ov->escalaMsg[0]) paragrafo(&g_reg, g_ov->escalaMsg, x2 + p, ly, cw - 2 * p, 17 * s, g_ov->escalaMsgCor ? COR_AVISO : COR_VERDE, 4);

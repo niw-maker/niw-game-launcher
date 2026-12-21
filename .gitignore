@@ -19,3 +19,4 @@ mudanças no app.txt
 
 # chaves (IGDB/Twitch): entram embaralhadas só na build, nunca no git
 segredos/
+native/niwescala/saida/
