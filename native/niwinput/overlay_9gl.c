@@ -98,6 +98,7 @@ static HRESULT STDMETHODCALLTYPE n_Present9(IDirect3DDevice9 *, const RECT *, co
 typedef struct { void **vt; PPresent9 orig; } Vt9;
 static Vt9 g_vt9[6];
 static volatile LONG g_nVt9;
+static PPresent9 g_pres9V; // o Present verdadeiro da d3d9.dll, para quando a chamada volta pelo gancho de outro programa
 
 static PPresent9 presente9Original(IDirect3DDevice9 *dev) {
     void **vt = *(void ***)dev;
@@ -109,6 +110,7 @@ static int instala9(void **vt) {
     for (LONG i = 0; i < g_nVt9; i++) if (g_vt9[i].vt == vt) return 1;
     if (g_nVt9 >= 6 || vt[17] == (void *)n_Present9) return 0;
     g_vt9[g_nVt9].vt = vt; g_vt9[g_nVt9].orig = (PPresent9)vt[17];
+    if (!g_pres9V && moduloDe(vt[17]) == GetModuleHandleW(L"d3d9.dll")) g_pres9V = (PPresent9)vt[17];
     InterlockedIncrement(&g_nVt9); // publica o original antes de trocar
     trocaNaVt(vt, 17, (void *)n_Present9);
     return 1;
@@ -124,7 +126,9 @@ static HRESULT STDMETHODCALLTYPE n_Present9(IDirect3DDevice9 *dev, const RECT *a
         }
     }
     TlsSetValue(g_tlsDentro, (void *)1);
-    HRESULT h = presente9Original(dev)(dev, a, b, w, r);
+    int prim = entraGancho(V_PRES9);
+    HRESULT h = prim ? presente9Original(dev)(dev, a, b, w, r) : g_pres9V ? g_pres9V(dev, a, b, w, r) : D3D_OK;
+    if (prim) saiGancho(V_PRES9);
     if (fora) TlsSetValue(g_tlsDentro, NULL);
     return h;
 }
@@ -171,6 +175,7 @@ static int procuraDispositivos9(void) {
     }
     void **vtTeste = *(void ***)teste;
     void *qi = vtTeste[0], *ar = vtTeste[1], *rl = vtTeste[2], *pr = vtTeste[17];
+    if (!g_pres9V && moduloDe(pr) == m) g_pres9V = (PPresent9)pr;
     int achados = 0;
     MEMORY_BASIC_INFORMATION mbi;
     for (BYTE *a = NULL; VirtualQuery(a, &mbi, sizeof mbi); a = (BYTE *)mbi.BaseAddress + mbi.RegionSize) {

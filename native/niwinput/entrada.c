@@ -123,7 +123,7 @@ static DWORD WINAPI n_XKeyOv(DWORD u, DWORD r, NIW_KEYSTROKE *k) { return g_menu
 typedef HRESULT(STDMETHODCALLTYPE *PDiEstado)(void *, DWORD, void *);
 typedef HRESULT(STDMETHODCALLTYPE *PDiDados)(void *, DWORD, void *, DWORD *, DWORD);
 typedef HRESULT(STDMETHODCALLTYPE *PDiCaps)(void *, DIDEVCAPS *);
-typedef struct { void **vt; PDiEstado estado; PDiDados dados; } VtDi;
+typedef struct { void **vt; PDiEstado estado; PDiDados dados; PDiEstado estadoV; PDiDados dadosV; } VtDi; // ...V: as verdadeiras (ver verdadeiraNaVt)
 static VtDi g_vtDi[8];
 static volatile LONG g_nVtDi;
 typedef struct { void *dev; int tipo; DWORD tam; BYTE ultimo[512]; } DevDi; // tipo: 1 teclado, 2 mouse, 3 joystick/outro
@@ -154,7 +154,10 @@ static DevDi *devDi(void *dev) {
 static HRESULT STDMETHODCALLTYPE n_DiEstado(void *dev, DWORD tam, void *d) {
     VtDi *v = vtDi(dev);
     if (!v) return DIERR_NOTINITIALIZED;
-    HRESULT r = v->estado(dev, tam, d);
+    int prim = entraGancho(V_DIEST);
+    HRESULT r = prim ? v->estado(dev, tam, d) : v->estadoV ? v->estadoV(dev, tam, d) : DIERR_NOTINITIALIZED;
+    if (!prim) return r; // voltou pelo gancho de outro programa: quem filtra é a chamada de fora
+    saiGancho(V_DIEST);
     if (FAILED(r) || !d) return r;
     DevDi *x = devDi(dev);
     if (!x) return r;
@@ -175,7 +178,10 @@ static HRESULT STDMETHODCALLTYPE n_DiEstado(void *dev, DWORD tam, void *d) {
 static HRESULT STDMETHODCALLTYPE n_DiDados(void *dev, DWORD tamObj, void *d, DWORD *n, DWORD fl) {
     VtDi *v = vtDi(dev);
     if (!v) return DIERR_NOTINITIALIZED;
-    HRESULT r = v->dados(dev, tamObj, d, n, fl);
+    int prim = entraGancho(V_DIDADOS);
+    HRESULT r = prim ? v->dados(dev, tamObj, d, n, fl) : v->dadosV ? v->dadosV(dev, tamObj, d, n, fl) : DIERR_NOTINITIALIZED;
+    if (!prim) return r; // voltou pelo gancho de outro programa: quem filtra é a chamada de fora
+    saiGancho(V_DIDADOS);
     if (FAILED(r) || !g_menuAberto || !d || !n || (fl & DIGDD_PEEK) || tamObj < 8) return r;
     DevDi *x = devDi(dev);
     int tipo = x ? x->tipo : 3;
@@ -197,6 +203,7 @@ static void instalaVtDi(void *dev) {
     if (vtDi(dev) || g_nVtDi >= (LONG)(sizeof g_vtDi / sizeof g_vtDi[0])) return;
     VtDi *v = &g_vtDi[g_nVtDi];
     v->vt = vt; v->estado = (PDiEstado)vt[9]; v->dados = (PDiDados)vt[10];
+    v->estadoV = (PDiEstado)verdadeiraNaVt(vt, 9); v->dadosV = (PDiDados)verdadeiraNaVt(vt, 10);
     InterlockedIncrement(&g_nVtDi);
     trocaNaVt(vt, 9, (void *)n_DiEstado);
     trocaNaVt(vt, 10, (void *)n_DiDados);

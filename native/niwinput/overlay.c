@@ -27,9 +27,59 @@ typedef HRESULT(WINAPI *PD3DCompile)(LPCVOID, SIZE_T, LPCSTR, const void *, void
 
 // uma por vtable trocada (a da troca de quadros do D3D11 e a do D3D12 podem ser diferentes)
 typedef HRESULT(STDMETHODCALLTYPE *PSetFS)(IDXGISwapChain *, BOOL, IDXGIOutput *);
-typedef struct { void **vt; PPresent pres; PPresent1 pres1; PSetFS sfs; } TabelaVt;
+// pres/pres1/sfs: o que estava na vtable (pode ser o gancho de outro programa); presV/pres1V/sfsV: a função
+// verdadeira da DXGI, usada quando a chamada volta para dentro da nossa (ver verdadeiraNaVt)
+typedef struct { void **vt; PPresent pres; PPresent1 pres1; PSetFS sfs; PPresent presV; PPresent1 pres1V; PSetFS sfsV; } TabelaVt;
 static TabelaVt g_tab[4];
 static volatile LONG g_nTab;
+
+// Outro programa (ex.: o overlay da Steam, que os jogos da online-fix carregam) pode ter trocado a mesma
+// função da vtable antes do Niw Input e depois trocar de novo por cima, guardando a nossa como "original".
+// Aí a nossa chama a dele, a dele chama a nossa, sem fim, e a pilha estoura (Schedule I e R.E.P.O. fechavam
+// ao abrir). Cada gancho marca, por thread, que já está dentro; se a chamada voltar, vai direto para a
+// função verdadeira do Windows em vez de passar de novo pelo gancho do outro.
+static DWORD g_tlsVolta = TLS_OUT_OF_INDEXES;
+enum { V_PRES = 1, V_PRES1 = 2, V_SFS = 4, V_PRES9 = 8, V_DIEST = 16, V_DIDADOS = 32, V_ECL = 64 };
+static int entraGancho(UINT_PTR bit) { // 0 = a chamada voltou para dentro do mesmo gancho
+    UINT_PTR v = (UINT_PTR)TlsGetValue(g_tlsVolta);
+    if (v & bit) return 0;
+    TlsSetValue(g_tlsVolta, (void *)(v | bit));
+    return 1;
+}
+static void saiGancho(UINT_PTR bit) { TlsSetValue(g_tlsVolta, (void *)((UINT_PTR)TlsGetValue(g_tlsVolta) & ~bit)); }
+
+static HMODULE moduloDe(const void *p) {
+    HMODULE m = NULL;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)p, &m);
+    return m;
+}
+
+// função verdadeira na posição i de uma vtable que fica dentro de uma DLL (DXGI, DirectInput, D3D12): se a
+// vtable aponta para fora da DLL, alguém já trocou; lê então o valor original no arquivo da DLL. NULL se não der.
+static void *verdadeiraNaVt(void **vt, int i) {
+    HMODULE m = moduloDe(vt);
+    if (!m) return NULL;
+    if (moduloDe(vt[i]) == m) return vt[i];
+    BYTE *base = (BYTE *)m;
+    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
+    DWORD rva = (DWORD)((BYTE *)&vt[i] - base), noArq = 0;
+    IMAGE_SECTION_HEADER *s = IMAGE_FIRST_SECTION(nt);
+    for (int k = 0; k < nt->FileHeader.NumberOfSections; k++, s++)
+        if (rva >= s->VirtualAddress && rva + sizeof(void *) <= s->VirtualAddress + s->SizeOfRawData) { noArq = s->PointerToRawData + (rva - s->VirtualAddress); break; }
+    WCHAR cam[MAX_PATH];
+    if (!noArq || !GetModuleFileNameW(m, cam, MAX_PATH)) return NULL;
+    HANDLE f = CreateFileW(cam, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) return NULL;
+    // o ImageBase da memória já foi trocado pelo endereço real: o preferido vem do arquivo
+    ULONG_PTR valor = 0, preferido = 0; DWORD lido = 0; LARGE_INTEGER pos;
+    pos.QuadPart = ((IMAGE_DOS_HEADER *)base)->e_lfanew + FIELD_OFFSET(IMAGE_NT_HEADERS, OptionalHeader.ImageBase);
+    int ok = SetFilePointerEx(f, pos, NULL, FILE_BEGIN) && ReadFile(f, &preferido, sizeof preferido, &lido, NULL) && lido == sizeof preferido;
+    pos.QuadPart = noArq;
+    ok = ok && SetFilePointerEx(f, pos, NULL, FILE_BEGIN) && ReadFile(f, &valor, sizeof valor, &lido, NULL) && lido == sizeof valor;
+    CloseHandle(f);
+    if (!ok || valor < preferido || valor - preferido >= nt->OptionalHeader.SizeOfImage) return NULL;
+    return base + (valor - preferido);
+}
 
 
 // ---------------------------------------------------------------- recursos de desenho
@@ -243,10 +293,11 @@ static void desenha12(IDXGISwapChain *sc, ID3D12CommandQueue *fila) {
 
 // a troca de quadros do D3D12 não entrega a fila de comandos: guarda a última fila "direta" que o jogo usou
 typedef void(STDMETHODCALLTYPE *PExecuteCommandLists)(ID3D12CommandQueue *, UINT, ID3D12CommandList *const *);
-static PExecuteCommandLists o_ExecuteCommandLists;
+static PExecuteCommandLists o_ExecuteCommandLists, o_eclV; // o_eclV: a verdadeira (ver verdadeiraNaVt)
 static ID3D12CommandQueue *volatile g_filaJogo;
 
 static void STDMETHODCALLTYPE n_ExecuteCommandLists(ID3D12CommandQueue *q, UINT n, ID3D12CommandList *const *l) {
+    if (!entraGancho(V_ECL)) { if (o_eclV) o_eclV(q, n, l); return; } // voltou: só a verdadeira, nunca o círculo
     if (q != g_filaJogo) {
         D3D12_COMMAND_QUEUE_DESC d;
         ID3D12CommandQueue_GetDesc(q, &d);
@@ -257,6 +308,7 @@ static void STDMETHODCALLTYPE n_ExecuteCommandLists(ID3D12CommandQueue *q, UINT 
         }
     }
     o_ExecuteCommandLists(q, n, l);
+    saiGancho(V_ECL);
 }
 
 // fila do jogo que pertence ao mesmo dispositivo D3D12 da troca de quadros (com referência), ou NULL
@@ -304,6 +356,7 @@ static TabelaVt *tabelaDe(void *sc) {
 }
 
 static DWORD g_tlsDentro = TLS_OUT_OF_INDEXES; // Present chamado de dentro do Present1 (ou o contrário) conta uma vez só
+
 // escala.c (upscale pelo menu)
 static void escalaNoQuadro(IDXGISwapChain *sc);
 static HRESULT STDMETHODCALLTYPE n_SetFullscreenState(IDXGISwapChain *sc, BOOL fs, IDXGIOutput *o);
@@ -313,7 +366,10 @@ static HRESULT STDMETHODCALLTYPE n_Present(IDXGISwapChain *sc, UINT sync, UINT f
     int fora = !TlsGetValue(g_tlsDentro);
     if (fora && !(fl & DXGI_PRESENT_TEST)) { escalaNoQuadro(sc); antesDoQuadro(sc); }
     TlsSetValue(g_tlsDentro, (void *)1);
-    HRESULT r = t->pres(sc, sync, fl);
+    int prim = entraGancho(V_PRES);
+    // voltou sem a função verdadeira: corta o círculo (perde este quadro em vez de estourar a pilha)
+    HRESULT r = prim ? t->pres(sc, sync, fl) : t->presV ? t->presV(sc, sync, fl) : S_OK;
+    if (prim) saiGancho(V_PRES);
     if (fora) TlsSetValue(g_tlsDentro, NULL);
     return r;
 }
@@ -323,7 +379,9 @@ static HRESULT STDMETHODCALLTYPE n_Present1(IDXGISwapChain1 *sc, UINT sync, UINT
     int fora = !TlsGetValue(g_tlsDentro);
     if (fora && !(fl & DXGI_PRESENT_TEST)) { escalaNoQuadro((IDXGISwapChain *)sc); antesDoQuadro((IDXGISwapChain *)sc); }
     TlsSetValue(g_tlsDentro, (void *)1);
-    HRESULT r = t->pres1(sc, sync, fl, pp);
+    int prim = entraGancho(V_PRES1);
+    HRESULT r = prim ? t->pres1(sc, sync, fl, pp) : t->pres1V ? t->pres1V(sc, sync, fl, pp) : S_OK;
+    if (prim) saiGancho(V_PRES1);
     if (fora) TlsSetValue(g_tlsDentro, NULL);
     return r;
 }
@@ -345,6 +403,8 @@ static int instalaNaVt(IDXGISwapChain *sc, const char *qual) {
     SOLTA(sc1);
     TabelaVt *t = &g_tab[g_nTab];
     t->vt = vt; t->pres = (PPresent)vt[8]; t->pres1 = tem1 ? (PPresent1)vt[22] : NULL; t->sfs = (PSetFS)vt[10];
+    t->presV = (PPresent)verdadeiraNaVt(vt, 8); t->pres1V = tem1 ? (PPresent1)verdadeiraNaVt(vt, 22) : NULL; t->sfsV = (PSetFS)verdadeiraNaVt(vt, 10);
+    if ((void *)t->presV != (void *)t->pres) logf_("overlay: outro programa já tinha trocado o Present (%s)", t->presV ? "a função verdadeira foi achada" : "sem a função verdadeira");
     InterlockedIncrement(&g_nTab); // publica os originais antes de trocar
     trocaNaVt(vt, 8, (void *)n_Present);
     if (tem1) trocaNaVt(vt, 22, (void *)n_Present1);
@@ -383,6 +443,7 @@ static void troca12Fila(ID3D12CommandQueue *fila) {
     void **vt = *(void ***)fila;
     if (vt[10] == (void *)n_ExecuteCommandLists) return;
     o_ExecuteCommandLists = (PExecuteCommandLists)vt[10];
+    o_eclV = (PExecuteCommandLists)verdadeiraNaVt(vt, 10);
     trocaNaVt(vt, 10, (void *)n_ExecuteCommandLists);
 }
 
@@ -442,6 +503,7 @@ static void ligaOverlay(void) {
     g_fpsVisivel = opt_fps;
     leInfoJogo();
     g_tlsDentro = TlsAlloc();
+    g_tlsVolta = TlsAlloc();
     ligaImportacoesGraficas();
     ligaEntrada();
     g_ovLigado = 1;
