@@ -290,7 +290,7 @@ int wmain(int argc, wchar_t **argv) {
     winrt::init_apartment(winrt::apartment_type::multi_threaded);
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     DWORD pid = 0; HWND jogo = nullptr; std::wstring modo = L"ia", foto; RECT saidaTeste = {}; bool temSaida = false; int segundos = 0;
-    POINT cursorTeste = { -1, -1 }; bool forcaLeve = false;
+    POINT cursorTeste = { -1, -1 }; std::wstring nivelRede; int bancada = 1; // --rede leve|forte|maior e --bancada N (testes)
     // --restaura: devolve o cursor do sistema (usado pelo launcher se o Niw Escala fechar de um jeito errado)
     if (argc > 1 && !wcscmp(argv[1], L"--restaura")) { MagInitialize(); MagShowSystemCursor(TRUE); ClipCursor(nullptr); MagUninitialize();
         FILE *f = nullptr; int v = 0; if (!_wfopen_s(&f, arqVelocidade().c_str(), L"r") && f) { if (fscanf_s(f, "%d", &v) == 1 && v > 0) SystemParametersInfoW(SPI_SETMOUSESPEED, 0, (PVOID)(INT_PTR)v, 0); fclose(f); DeleteFileW(arqVelocidade().c_str()); }
@@ -303,7 +303,8 @@ int wmain(int argc, wchar_t **argv) {
         else if (a == L"--log") { _wfopen_s(&g_log, v, L"ab"); i++; }
         else if (a == L"--foto") { foto = v; i++; }
         else if (a == L"--segundos") { segundos = _wtoi(v); i++; }
-        else if (a == L"--leve") forcaLeve = true;
+        else if (a == L"--rede") { nivelRede = v; i++; }
+        else if (a == L"--bancada") { bancada = std::max(1, _wtoi(v)); i++; }
         else if (a == L"--cursor-teste") { swscanf_s(v, L"%ld,%ld", &cursorTeste.x, &cursorTeste.y); i++; }
         else if (a == L"--saida") { int x, y, w, h; if (swscanf_s(v, L"%d,%d,%d,%d", &x, &y, &w, &h) == 4) { saidaTeste = { x, y, x + w, y + h }; temSaida = true; } i++; }
     }
@@ -378,22 +379,27 @@ int wmain(int argc, wchar_t **argv) {
     Escala e; e.ia = modo == L"ia"; e.intel = modo == L"intel";
     // rede neural: versão leve em placa integrada (pouca memória própria)
     Rede rede; bool usaRede = modo == L"rede";
+    winrt::com_ptr<ID3D11Query> tqd, tq[2]; bool medindo = false; double msRede = 0; int nMs = 0; // tempo da rede na placa
+    double msAuto = 0; int nAuto = 0; int aquecimento = 120; bool redeAuto = nivelRede.empty(); // escolha adaptativa: desce de nível se a rede pesar demais
     if (usaRede) {
         DXGI_ADAPTER_DESC dd2 = {}; da->GetDesc(&dd2);
-        bool leve = dd2.DedicatedVideoMemory < (512ull << 20) || forcaLeve;
-        if (!preparaRede(dev.get(), rede, leve ? &REDE_LEVE : &REDE_FORTE)) { logf_("rede neural não preparada: modo comum"); usaRede = false; modo = L"comum"; }
-        else logf_("rede neural %s (%d canais) na placa %ls", leve ? "leve" : "forte", rede.pr->canais, dd2.Description);
+        // automático: integrada (pouca memória própria) usa a leve; dedicada, a maior
+        if (nivelRede.empty()) nivelRede = dd2.DedicatedVideoMemory < (512ull << 20) ? L"leve" : L"maior";
+        const PesosRede *pr = nivelRede == L"leve" ? &REDE_LEVE : nivelRede == L"forte" ? &REDE_FORTE : &REDE_MAIOR;
+        if (!preparaRede(dev.get(), rede, pr)) { logf_("rede neural não preparada: modo comum"); usaRede = false; modo = L"comum"; }
+        else logf_("rede neural %ls (%d canais) na placa %ls", nivelRede.c_str(), rede.pr->canais, dd2.Description);
     }
     dev.as(e.vd); ctx.as(e.vc);
     winrt::com_ptr<ID3D11Texture2D> ent; // área da janela do jogo, sem as bordas
     Desenho des; bool temDesenho = preparaDesenho(dev.get(), bb.get(), des);
-    CursorTex cur; RECT dest = {}; double kEsc = 1; bool visivel = true;
+    CursorTex cur; HCURSOR cursorRuim = nullptr; /* último cursor que não converteu: não tenta de novo */ RECT dest = {}; double kEsc = 1; bool visivel = true;
     ULONGLONG inicio = GetTickCount64(); int quadros = 0; bool fotoFeita = false;
     ULONGLONG ultimoResumo = inicio; int quadrosResumo = 0;
     for (;;) {
         MSG msg; while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
         if (!IsWindow(jogo)) { logf_("o jogo fechou"); break; }
         if (WaitForSingleObject(parar, 0) == WAIT_OBJECT_0) { logf_("parado pelo launcher"); break; }
+        if (segundos && GetTickCount64() - inicio > (ULONGLONG)segundos * 1000) break;
         // só aparece com o jogo na frente (Alt+Tab para outra coisa: some e devolve o mouse)
         if (mexeMouse) {
             DWORD fp = 0; GetWindowThreadProcessId(GetForegroundWindow(), &fp);
@@ -406,7 +412,6 @@ int wmain(int argc, wchar_t **argv) {
             }
             if (!visivel) { Sleep(50); continue; }
         }
-        if (segundos && GetTickCount64() - inicio > (ULONGLONG)segundos * 1000) break;
         // sem quadro novo (imagem parada): mostra o último de novo, para a tela não ficar sem atualizar
         wgc::Direct3D11CaptureFrame q{ nullptr };
         if (WaitForSingleObject(chegou, 33) == WAIT_OBJECT_0) q = pool.TryGetNextFrame();
@@ -446,7 +451,42 @@ int wmain(int argc, wchar_t **argv) {
         }
         if (usaRede) {
             // rede: aumenta 2x e desenha no tamanho final (faixas pretas em volta)
-            rodaRede(ctx.get(), rede);
+            if (!tq[0]) {
+                D3D11_QUERY_DESC qd = { D3D11_QUERY_TIMESTAMP_DISJOINT, 0 }; dev->CreateQuery(&qd, tqd.put());
+                qd.Query = D3D11_QUERY_TIMESTAMP; dev->CreateQuery(&qd, tq[0].put()); dev->CreateQuery(&qd, tq[1].put());
+            }
+            bool mede = tqd && !medindo;
+            if (mede) { ctx->Begin(tqd.get()); ctx->End(tq[0].get()); }
+            for (int b = 0; b < bancada; b++) rodaRede(ctx.get(), rede); // --bancada N: carga de jogo (a placa sobe o clock)
+            if (mede) { ctx->End(tq[1].get()); ctx->End(tqd.get()); medindo = true; }
+            if (medindo) {
+                D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj; UINT64 a = 0, b = 0;
+                if (ctx->GetData(tqd.get(), &dj, sizeof dj, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK && ctx->GetData(tq[0].get(), &a, sizeof a, 0) == S_OK && ctx->GetData(tq[1].get(), &b, sizeof b, 0) == S_OK) {
+                    if (!dj.Disjoint && dj.Frequency) {
+                        double ms = (double)(b - a) * 1000.0 / dj.Frequency / bancada;
+                        msRede += ms * bancada; nMs++;
+                        // a cada 90 medições: acima de 3,5 ms por quadro, troca por uma rede mais leve
+                        // as primeiras medições contam a subida de clock da placa: ignora
+                        if (aquecimento > 0) aquecimento--; else msAuto += ms;
+                        if (redeAuto && aquecimento <= 0 && ++nAuto >= 90) {
+                            double media = msAuto / nAuto; msAuto = 0; nAuto = 0;
+                            const PesosRede *menor = rede.pr == &REDE_MAIOR ? &REDE_FORTE : rede.pr == &REDE_FORTE ? &REDE_LEVE : nullptr;
+                            if (media > 3.5 && menor) {
+                                // monta a rede nova à parte: se falhar, a atual continua inteira
+                                Rede nova;
+                                if (preparaRede(dev.get(), nova, menor) && tamanhoRede(dev.get(), nova, ent.get(), e.ew, e.eh)) {
+                                    rede = std::move(nova);
+                                    logf_("rede neural: %.2f ms por quadro é pesado para esta placa; trocando pela de %d canais", media, rede.pr->canais);
+                                    medindo = false; continue;
+                                }
+                                logf_("rede neural: não consegui trocar pela rede menor; mantendo a atual");
+                                redeAuto = false; // não tenta de novo
+                            }
+                        }
+                    }
+                    medindo = false;
+                }
+            }
             float preto[4] = { 0, 0, 0, 1 }; ctx->ClearRenderTargetView(des.rtv.get(), preto);
             desenhaTextura(ctx.get(), des, rede.saidaSrv.get(), (float)dest.left, (float)dest.top, (float)dest.right, (float)dest.bottom, sw, sh, false);
         } else {
@@ -468,8 +508,11 @@ int wmain(int argc, wchar_t **argv) {
                 if (!g_cursorEscondido && MagShowSystemCursor(FALSE)) g_cursorEscondido = true;
                 reduzVelocidade(kEsc);
             }
-            if (mostra && (cur.h == ci.hCursor || fazCursor(dev.get(), ci.hCursor, cur)))
-                desenhaCursor(ctx.get(), des, cur, (float)(dest.left + (pt.x - o.x) * kEsc), (float)(dest.top + (pt.y - o.y) * kEsc), sw, sh);
+            if (mostra && ci.hCursor != cursorRuim) {
+                if (cur.h == ci.hCursor || fazCursor(dev.get(), ci.hCursor, cur))
+                    desenhaCursor(ctx.get(), des, cur, (float)(dest.left + (pt.x - o.x) * kEsc), (float)(dest.top + (pt.y - o.y) * kEsc), sw, sh);
+                else cursorRuim = ci.hCursor;
+            }
         }
         quadros++; quadrosResumo++;
         // a IA leva alguns quadros para entrar
@@ -477,6 +520,7 @@ int wmain(int argc, wchar_t **argv) {
         sc->Present(1, 0);
         if (GetTickCount64() - ultimoResumo > 10000) {
             logf_("%.1f quadros por segundo na saída", quadrosResumo * 1000.0 / (GetTickCount64() - ultimoResumo));
+            if (nMs) { logf_("rede neural: %.2f ms por quadro na placa", msRede / nMs / bancada); msRede = 0; nMs = 0; }
             ultimoResumo = GetTickCount64(); quadrosResumo = 0;
         }
     }

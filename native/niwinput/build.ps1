@@ -20,7 +20,7 @@ if ($vkSdk -and (Test-Path "$vkSdk\Bin\glslangValidator.exe")) {
 $fxc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\fxc.exe" -ErrorAction SilentlyContinue | Sort-Object FullName | Select-Object -Last 1
 if ($fxc) {
   $esc = Resolve-Path "$aqui\..\niwescala"; $partes = @()
-  foreach ($v in @(@('CS_F0', 3, 16, 1, 0), @('CS_FM', 16, 16, 0, 0), @('CS_FU', 16, 12, 0, 1), @('CS_L0', 3, 8, 1, 0), @('CS_LM', 8, 8, 0, 0), @('CS_LU', 8, 12, 0, 1))) {
+  foreach ($v in @(@('CS_F0', 3, 16, 1, 0), @('CS_FM', 16, 16, 0, 0), @('CS_FU', 16, 12, 0, 1), @('CS_L0', 3, 8, 1, 0), @('CS_LM', 8, 8, 0, 0), @('CS_LU', 8, 12, 0, 1), @('CS_M0', 3, 24, 1, 0), @('CS_MM', 24, 24, 0, 0), @('CS_MU', 24, 12, 0, 1))) {
     $tmp = Join-Path $env:TEMP "niw-$($v[0]).h"
     & $fxc.FullName /nologo /T cs_5_0 /E cs /O3 /D "CIN=$($v[1])" /D "COUT=$($v[2])" /D "PRIMEIRA=$($v[3])" /D "ULTIMA=$($v[4])" /Vn $v[0] /Fh $tmp "$esc\rede.hlsl" | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "fxc falhou ($($v[0]))" }

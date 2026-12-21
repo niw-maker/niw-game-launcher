@@ -117,9 +117,9 @@ export class Escala {
     if (this.procs.has(pid)) return `ok ${this.procs.get(pid)!.modo}`;
     const log = join(this.d.logDir, `escala-${idJogo || pid}.log`);
     const p = spawn(this.d.exe, ['--pid', String(pid), '--modo', modo, '--log', log, ...(this.d.extra ?? [])], { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
-    p.on('error', () => this.procs.delete(pid));
+    p.on('error', () => { if (this.procs.get(pid)?.p === p) this.procs.delete(pid); });
     p.on('exit', (code) => {
-      this.procs.delete(pid);
+      if (this.procs.get(pid)?.p === p) this.procs.delete(pid);
       // saída com erro: devolve o cursor do Windows por garantia
       if (code !== 0) spawn(this.d.exe, ['--restaura'], { stdio: 'ignore', windowsHide: true }).on('error', () => undefined);
     });

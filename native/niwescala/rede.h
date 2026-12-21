@@ -6,10 +6,12 @@
 #pragma once
 #include "rede_forte.h"
 #include "rede_leve.h"
+#include "rede_maior.h"
 // (os shaders ficam em rede.hlsl e são compilados pelo build.ps1 em rede_cs.h)
 
 struct PesosRede { int canais, camadas; const float *p[8]; const float *b[8]; };
 static const PesosRede REDE_FORTE = { FORTE_CANAIS, FORTE_CAMADAS, { FORTE_P0, FORTE_P1, FORTE_P2, FORTE_P3, FORTE_P4 }, { FORTE_B0, FORTE_B1, FORTE_B2, FORTE_B3, FORTE_B4 } };
+static const PesosRede REDE_MAIOR = { MAIOR_CANAIS, MAIOR_CAMADAS, { MAIOR_P0, MAIOR_P1, MAIOR_P2, MAIOR_P3, MAIOR_P4, MAIOR_P5 }, { MAIOR_B0, MAIOR_B1, MAIOR_B2, MAIOR_B3, MAIOR_B4, MAIOR_B5 } };
 static const PesosRede REDE_LEVE = { LEVE_CANAIS, LEVE_CAMADAS, { LEVE_P0, LEVE_P1, LEVE_P2, LEVE_P3 }, { LEVE_B0, LEVE_B1, LEVE_B2, LEVE_B3 } };
 
 // shaders das camadas, já compilados no build (rede.hlsl → rede_cs.h pelo fxc)
@@ -36,9 +38,13 @@ static bool preparaRede(ID3D11Device *dev, Rede &r, const PesosRede *pr) {
     for (int k = 0; k < pr->camadas; k++) {
         int cin = k == 0 ? 3 : pr->canais, cout = k == pr->camadas - 1 ? 12 : pr->canais, nin = (cin + 3) / 4;
         // variante já compilada: primeira, do meio ou última, da rede forte ou leve
-        bool forte = pr->canais == 16, prim = k == 0, ult = k == pr->camadas - 1;
-        const void *cod = forte ? (prim ? (const void *)CS_F0 : ult ? (const void *)CS_FU : (const void *)CS_FM) : (prim ? (const void *)CS_L0 : ult ? (const void *)CS_LU : (const void *)CS_LM);
-        SIZE_T tamCod = forte ? (prim ? sizeof CS_F0 : ult ? sizeof CS_FU : sizeof CS_FM) : (prim ? sizeof CS_L0 : ult ? sizeof CS_LU : sizeof CS_LM);
+        bool prim = k == 0, ult = k == pr->camadas - 1;
+        const void *cod; SIZE_T tamCod;
+#define VARIANTE(P, M, U) if (prim) { cod = P; tamCod = sizeof P; } else if (ult) { cod = U; tamCod = sizeof U; } else { cod = M; tamCod = sizeof M; }
+        if (pr->canais == 24) { VARIANTE(CS_M0, CS_MM, CS_MU) }
+        else if (pr->canais == 16) { VARIANTE(CS_F0, CS_FM, CS_FU) }
+        else { VARIANTE(CS_L0, CS_LM, CS_LU) }
+#undef VARIANTE
         winrt::com_ptr<ID3D11ComputeShader> c;
         if (FAILED(dev->CreateComputeShader(cod, tamCod, nullptr, c.put()))) { logf_("rede: a placa recusou o shader da camada %d", k); return false; }
         r.cs.push_back(c);

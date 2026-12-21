@@ -2,6 +2,27 @@ LIMITAÇÕES DO NIW GAME LAUNCHER (o que ainda não funciona ou tem ressalva)
 Atualizado pelo Claude a cada rodada. Mais recente em cima.
 
 ============================================================
+v0.23.0 — Upscale também em placas AMD e Intel (20/12/2026)
+============================================================
+RESOLVIDO da v0.22.0: placas sem a IA da NVIDIA agora têm um upscale de verdade, não só o aumento comum.
+- AMD e Intel antigas (e NVIDIA sem RTX): rede neural própria do launcher, treinada com imagens de jogos da
+  Steam, rodando direto na placa. Três tamanhos; o launcher começa pelo maior e desce sozinho se a placa não
+  der conta (acima de 3,5 ms por quadro). Placas integradas começam pela leve.
+- Qualidade medida (40 imagens de jogo que a rede nunca viu, PSNR contra a original): aumento comum
+  34,4 dB; rede leve 34,6; forte 36,0; maior 36,9 (jogos com antisserrilhado). Jogos serrilhados ganham mais.
+  A IA da NVIDIA continua um pouco mais nítida; a rede é mais limpa (sem granulado nem franjas).
+- O que ficou de ressalva:
+  * a AMD não oferece uma IA de aumento que outro programa possa usar (o "Video Upscale" do driver só age em
+    vídeos de navegador/player), por isso a rede própria;
+  * Intel: a super-resolução da Intel entra nas placas Arc e Iris Xe. No Intel UHD 630 (testado aqui) ela
+    quase não muda a imagem, então ele usa a rede. Não testei numa Arc de verdade;
+  * a rede custa tempo de placa (na RTX 3060 com a placa em carga: leve ~0,7 ms, forte ~2,4 ms, maior ~4 ms
+    por quadro para uma tela 1080p). Em placas fracas fica a leve, que melhora menos;
+  * a escolha automática pode descer de nível numa cena leve (placa em clock baixo) e não sobe de volta
+    durante aquela vez; ao religar o upscale ela começa de novo pelo maior;
+  * não testei numa placa AMD de verdade (só a mesma rede rodando na NVIDIA); o código é D3D11 padrão.
+
+============================================================
 v0.22.0 — Upscale com IA pelo menu do jogo (20/12/2026)
 ============================================================
 - Funciona capturando a janela do jogo (como o Lossless Scaling): o jogo precisa rodar em janela. O launcher
@@ -11,7 +32,7 @@ v0.22.0 — Upscale com IA pelo menu do jogo (20/12/2026)
 - Se o jogo não reduzir a resolução interna quando a janela diminui, o menu avisa que ele ainda desenha
   grande (o upscale funciona, mas sem ganhar desempenho) e diz a resolução a escolher no jogo.
 - A IA é a da NVIDIA (RTX 20 ou mais nova). Em outras placas é um aumento comum (melhor que o do Windows, mas
-  sem IA). Uma rede neural própria para AMD/Intel ainda não foi feita.
+  sem IA). (Resolvido na v0.23.0: rede neural própria para AMD/Intel.)
 - Opção da NVIDIA desligada: o launcher mostra uma janela explicando e pede administrador para ligar. Nos testes
   daqui, a IA funcionou mesmo com a opção em 0 (o pedido direto do programa parece valer sem ela); a janela fica
   como garantia. Não testei num PC em que a opção nunca foi ligada.
