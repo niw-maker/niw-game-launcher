@@ -54,31 +54,123 @@ static HMODULE moduloDe(const void *p) {
     return m;
 }
 
+// lê n bytes do arquivo da DLL m: os do endereço p (que fica dentro de m) e, se preferido != NULL, o ImageBase
+// preferido (o da memória já foi trocado pelo endereço real). 0 se não der.
+static int leDoArquivo(HMODULE m, const void *p, void *buf, DWORD n, ULONG_PTR *preferido) {
+    BYTE *base = (BYTE *)m;
+    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
+    DWORD rva = (DWORD)((const BYTE *)p - base), noArq = 0;
+    IMAGE_SECTION_HEADER *s = IMAGE_FIRST_SECTION(nt);
+    for (int k = 0; k < nt->FileHeader.NumberOfSections; k++, s++)
+        if (rva >= s->VirtualAddress && rva + n <= s->VirtualAddress + s->SizeOfRawData) { noArq = s->PointerToRawData + (rva - s->VirtualAddress); break; }
+    WCHAR cam[MAX_PATH];
+    if (!noArq || !GetModuleFileNameW(m, cam, MAX_PATH)) return 0;
+    HANDLE f = CreateFileW(cam, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) return 0;
+    DWORD lido = 0; LARGE_INTEGER pos; int ok = 1;
+    if (preferido) {
+        pos.QuadPart = ((IMAGE_DOS_HEADER *)base)->e_lfanew + FIELD_OFFSET(IMAGE_NT_HEADERS, OptionalHeader.ImageBase);
+        ok = SetFilePointerEx(f, pos, NULL, FILE_BEGIN) && ReadFile(f, preferido, sizeof *preferido, &lido, NULL) && lido == sizeof *preferido;
+    }
+    pos.QuadPart = noArq;
+    ok = ok && SetFilePointerEx(f, pos, NULL, FILE_BEGIN) && ReadFile(f, buf, n, &lido, NULL) && lido == n;
+    CloseHandle(f);
+    return ok;
+}
+
 // função verdadeira na posição i de uma vtable que fica dentro de uma DLL (DXGI, DirectInput, D3D12): se a
 // vtable aponta para fora da DLL, alguém já trocou; lê então o valor original no arquivo da DLL. NULL se não der.
 static void *verdadeiraNaVt(void **vt, int i) {
     HMODULE m = moduloDe(vt);
     if (!m) return NULL;
     if (moduloDe(vt[i]) == m) return vt[i];
-    BYTE *base = (BYTE *)m;
-    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
-    DWORD rva = (DWORD)((BYTE *)&vt[i] - base), noArq = 0;
-    IMAGE_SECTION_HEADER *s = IMAGE_FIRST_SECTION(nt);
-    for (int k = 0; k < nt->FileHeader.NumberOfSections; k++, s++)
-        if (rva >= s->VirtualAddress && rva + sizeof(void *) <= s->VirtualAddress + s->SizeOfRawData) { noArq = s->PointerToRawData + (rva - s->VirtualAddress); break; }
-    WCHAR cam[MAX_PATH];
-    if (!noArq || !GetModuleFileNameW(m, cam, MAX_PATH)) return NULL;
-    HANDLE f = CreateFileW(cam, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
-    if (f == INVALID_HANDLE_VALUE) return NULL;
-    // o ImageBase da memória já foi trocado pelo endereço real: o preferido vem do arquivo
-    ULONG_PTR valor = 0, preferido = 0; DWORD lido = 0; LARGE_INTEGER pos;
-    pos.QuadPart = ((IMAGE_DOS_HEADER *)base)->e_lfanew + FIELD_OFFSET(IMAGE_NT_HEADERS, OptionalHeader.ImageBase);
-    int ok = SetFilePointerEx(f, pos, NULL, FILE_BEGIN) && ReadFile(f, &preferido, sizeof preferido, &lido, NULL) && lido == sizeof preferido;
-    pos.QuadPart = noArq;
-    ok = ok && SetFilePointerEx(f, pos, NULL, FILE_BEGIN) && ReadFile(f, &valor, sizeof valor, &lido, NULL) && lido == sizeof valor;
-    CloseHandle(f);
-    if (!ok || valor < preferido || valor - preferido >= nt->OptionalHeader.SizeOfImage) return NULL;
-    return base + (valor - preferido);
+    ULONG_PTR valor = 0, preferido = 0;
+    if (!leDoArquivo(m, &vt[i], &valor, sizeof valor, &preferido)) return NULL;
+    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)((BYTE *)m + ((IMAGE_DOS_HEADER *)m)->e_lfanew);
+    if (valor < preferido || valor - preferido >= nt->OptionalHeader.SizeOfImage) return NULL;
+    return (BYTE *)m + (valor - preferido);
+}
+
+// tamanho de uma instrução do começo de uma função (empilhar, mover, subtrair da pilha...); 0 = não sei copiar
+// (desconhecida, ou com endereço relativo/absoluto que mudaria de sentido fora do lugar)
+static int tamInstr(const BYTE *p) {
+    int i = 0, w = 0, o16 = 0, imm = 0;
+    if (p[i] == 0x66) { o16 = 1; i++; }
+#ifdef _WIN64
+    if ((p[i] & 0xF0) == 0x40) { w = p[i] & 8; i++; } // REX
+#endif
+    BYTE op = p[i++];
+    if ((op >= 0x50 && op <= 0x5F) || op == 0x90) return i;          // push/pop, nop
+    if (op >= 0xB8 && op <= 0xBF) return i + (w ? 8 : o16 ? 2 : 4); // mov reg, imediato
+    switch (op) {
+    case 0x01: case 0x03: case 0x09: case 0x0B: case 0x21: case 0x23: case 0x29: case 0x2B:
+    case 0x31: case 0x33: case 0x39: case 0x3B: case 0x85: case 0x89: case 0x8B: case 0x8D: break;
+    case 0x83: imm = 1; break;
+    case 0x81: case 0xC7: imm = o16 ? 2 : 4; break;
+    case 0x0F: op = p[i++]; if (op != 0x10 && op != 0x11 && op != 0x28 && op != 0x29 && op != 0x57) return 0; break;
+    default: return 0;
+    }
+    BYTE m = p[i++]; int mod = m >> 6, rm = m & 7;
+    if (mod != 3 && rm == 4 && mod == 0 && (p[i] & 7) == 5) return 0;
+    if (mod != 3 && rm == 4) i++; // SIB
+    if (mod == 0 && rm == 5) return 0;
+    return i + (mod == 1 ? 1 : mod == 2 ? 4 : 0) + imm;
+}
+
+// Outro programa pode ter desviado o COMEÇO da função verdadeira (o overlay da Steam faz isso no Present da
+// DXGI e depois desvia também o nosso, guardando-o como "original"). Chamar a verdadeira então leva de volta ao
+// gancho dele e ao nosso, sem fim (Schedule I e R.E.P.O. ainda fechavam na v0.26.1). Aqui o começo original
+// vem do arquivo da DLL: copia as instruções desviadas para um trampolim que pula para o resto da função.
+// Devolve a função se ela não estiver desviada; NULL se não der para montar a cópia.
+static SRWLOCK g_trTrava = SRWLOCK_INIT;
+static struct { void *f, *tr; } g_tr[64];
+static int g_nTr;
+static void *semDesvio(void *f) {
+    if (!f) return NULL;
+    void *r = f; int achou = 0;
+    AcquireSRWLockShared(&g_trTrava);
+    for (int i = 0; i < g_nTr; i++) if (g_tr[i].f == f) { r = g_tr[i].tr; achou = 1; break; }
+    ReleaseSRWLockShared(&g_trTrava);
+    if (achou) return r;
+    AcquireSRWLockExclusive(&g_trTrava);
+    for (int i = 0; i < g_nTr; i++) if (g_tr[i].f == f) { r = g_tr[i].tr; achou = 1; break; }
+    if (!achou && g_nTr >= 64) r = NULL; // tabela cheia (nunca visto): corta o círculo sem gastar memória a cada quadro
+    else if (!achou) {
+        BYTE orig[32]; HMODULE m = moduloDe(f); int desviado = 0, n = 0, t = 1;
+        if (m && leDoArquivo(m, f, orig, sizeof orig, NULL)) {
+            // tamanho do desvio pelos formatos comuns; senão, até o último byte diferente
+            const BYTE *p = (const BYTE *)f;
+            if (p[0] == orig[0] && p[1] == orig[1]) desviado = 0;
+            else if (p[0] == 0xE9) desviado = 5;                                  // jmp rel32
+            else if (p[0] == 0xEB) desviado = 2;                                  // jmp curto (hot-patch)
+            else if (p[0] == 0xFF && p[1] == 0x25) desviado = sizeof(void *) == 8 ? 14 : 6; // jmp [endereço]
+            else if (p[0] == 0x68 && p[5] == 0xC3) desviado = 6;                  // push + ret
+            else if (p[0] == 0x48 && p[1] == 0xB8 && p[10] == 0xFF && p[11] == 0xE0) desviado = 12; // mov rax + jmp rax
+            else for (int i = 0; i < 16; i++) if (p[i] != orig[i]) desviado = i + 1;
+            while (desviado && n < desviado && (t = tamInstr(orig + n)) != 0) n += t;
+            if (!desviado) r = f;
+            else if (!t || n > 24) r = NULL;
+            else {
+                BYTE *tr = (BYTE *)VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+                if (tr) {
+                    memcpy(tr, orig, n);
+#ifdef _WIN64
+                    tr[n] = 0xFF; tr[n + 1] = 0x25; *(DWORD *)(tr + n + 2) = 0; *(void **)(tr + n + 6) = (BYTE *)f + n; // jmp [rip]
+#else
+                    tr[n] = 0xE9; *(LONG *)(tr + n + 1) = (LONG)((BYTE *)f + n - (tr + n + 5));
+#endif
+                    DWORD velho; VirtualProtect(tr, 64, PAGE_EXECUTE_READ, &velho);
+                    FlushInstructionCache(GetCurrentProcess(), tr, 64);
+                }
+                r = tr;
+            }
+            if (desviado) logf_("overlay: outro programa desviou o começo de uma função do Windows (%d bytes); %s", desviado,
+                                r ? "usando uma cópia do começo original" : "não consegui copiar o começo (o quadro é pulado)");
+        } else { r = f; logf_("overlay: não consegui ler o começo original de uma função do Windows no arquivo da DLL"); }
+        g_tr[g_nTr].f = f; g_tr[g_nTr].tr = r; g_nTr++;
+    }
+    ReleaseSRWLockExclusive(&g_trTrava);
+    return r;
 }
 
 
@@ -297,7 +389,7 @@ static PExecuteCommandLists o_ExecuteCommandLists, o_eclV; // o_eclV: a verdadei
 static ID3D12CommandQueue *volatile g_filaJogo;
 
 static void STDMETHODCALLTYPE n_ExecuteCommandLists(ID3D12CommandQueue *q, UINT n, ID3D12CommandList *const *l) {
-    if (!entraGancho(V_ECL)) { if (o_eclV) o_eclV(q, n, l); return; } // voltou: só a verdadeira, nunca o círculo
+    if (!entraGancho(V_ECL)) { PExecuteCommandLists v = (PExecuteCommandLists)semDesvio((void *)o_eclV); if (v) v(q, n, l); return; } // voltou: só a verdadeira, nunca o círculo
     if (q != g_filaJogo) {
         D3D12_COMMAND_QUEUE_DESC d;
         ID3D12CommandQueue_GetDesc(q, &d);
@@ -368,7 +460,8 @@ static HRESULT STDMETHODCALLTYPE n_Present(IDXGISwapChain *sc, UINT sync, UINT f
     TlsSetValue(g_tlsDentro, (void *)1);
     int prim = entraGancho(V_PRES);
     // voltou sem a função verdadeira: corta o círculo (perde este quadro em vez de estourar a pilha)
-    HRESULT r = prim ? t->pres(sc, sync, fl) : t->presV ? t->presV(sc, sync, fl) : S_OK;
+    PPresent v = prim ? t->pres : (PPresent)semDesvio((void *)t->presV);
+    HRESULT r = v ? v(sc, sync, fl) : S_OK;
     if (prim) saiGancho(V_PRES);
     if (fora) TlsSetValue(g_tlsDentro, NULL);
     return r;
@@ -380,7 +473,8 @@ static HRESULT STDMETHODCALLTYPE n_Present1(IDXGISwapChain1 *sc, UINT sync, UINT
     if (fora && !(fl & DXGI_PRESENT_TEST)) { escalaNoQuadro((IDXGISwapChain *)sc); antesDoQuadro((IDXGISwapChain *)sc); }
     TlsSetValue(g_tlsDentro, (void *)1);
     int prim = entraGancho(V_PRES1);
-    HRESULT r = prim ? t->pres1(sc, sync, fl, pp) : t->pres1V ? t->pres1V(sc, sync, fl, pp) : S_OK;
+    PPresent1 v = prim ? t->pres1 : (PPresent1)semDesvio((void *)t->pres1V);
+    HRESULT r = v ? v(sc, sync, fl, pp) : S_OK;
     if (prim) saiGancho(V_PRES1);
     if (fora) TlsSetValue(g_tlsDentro, NULL);
     return r;

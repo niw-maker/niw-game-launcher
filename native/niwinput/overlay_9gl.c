@@ -127,7 +127,8 @@ static HRESULT STDMETHODCALLTYPE n_Present9(IDirect3DDevice9 *dev, const RECT *a
     }
     TlsSetValue(g_tlsDentro, (void *)1);
     int prim = entraGancho(V_PRES9);
-    HRESULT h = prim ? presente9Original(dev)(dev, a, b, w, r) : g_pres9V ? g_pres9V(dev, a, b, w, r) : D3D_OK;
+    PPresent9 v = prim ? presente9Original(dev) : (PPresent9)semDesvio((void *)g_pres9V);
+    HRESULT h = v ? v(dev, a, b, w, r) : D3D_OK;
     if (prim) saiGancho(V_PRES9);
     if (fora) TlsSetValue(g_tlsDentro, NULL);
     return h;

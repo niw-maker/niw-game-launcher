@@ -34,7 +34,7 @@ static void escalaNoQuadro(IDXGISwapChain *sc) {
 // o jogo não volta para a tela cheia exclusiva enquanto o upscale estiver ligado (a captura não pega tela cheia exclusiva)
 static HRESULT STDMETHODCALLTYPE n_SetFullscreenState(IDXGISwapChain *sc, BOOL fs, IDXGIOutput *o) {
     TabelaVt *t = tabelaDe(sc);
-    if (!entraGancho(V_SFS)) return t->sfsV ? t->sfsV(sc, fs, o) : DXGI_ERROR_NOT_CURRENTLY_AVAILABLE; // voltou pelo gancho de outro programa
+    if (!entraGancho(V_SFS)) { PSetFS v = (PSetFS)semDesvio((void *)t->sfsV); return v ? v(sc, fs, o) : DXGI_ERROR_NOT_CURRENTLY_AVAILABLE; } // voltou pelo gancho de outro programa
     HRESULT r;
     if (fs && g_ov->escala) { logf_("upscale: o jogo tentou voltar para a tela cheia (mantido em janela)"); r = DXGI_ERROR_NOT_CURRENTLY_AVAILABLE; }
     else r = t->sfs(sc, fs, o);

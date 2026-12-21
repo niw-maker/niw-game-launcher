@@ -155,7 +155,8 @@ static HRESULT STDMETHODCALLTYPE n_DiEstado(void *dev, DWORD tam, void *d) {
     VtDi *v = vtDi(dev);
     if (!v) return DIERR_NOTINITIALIZED;
     int prim = entraGancho(V_DIEST);
-    HRESULT r = prim ? v->estado(dev, tam, d) : v->estadoV ? v->estadoV(dev, tam, d) : DIERR_NOTINITIALIZED;
+    PDiEstado f = prim ? v->estado : (PDiEstado)semDesvio((void *)v->estadoV);
+    HRESULT r = f ? f(dev, tam, d) : DIERR_NOTINITIALIZED;
     if (!prim) return r; // voltou pelo gancho de outro programa: quem filtra é a chamada de fora
     saiGancho(V_DIEST);
     if (FAILED(r) || !d) return r;
@@ -179,7 +180,8 @@ static HRESULT STDMETHODCALLTYPE n_DiDados(void *dev, DWORD tamObj, void *d, DWO
     VtDi *v = vtDi(dev);
     if (!v) return DIERR_NOTINITIALIZED;
     int prim = entraGancho(V_DIDADOS);
-    HRESULT r = prim ? v->dados(dev, tamObj, d, n, fl) : v->dadosV ? v->dadosV(dev, tamObj, d, n, fl) : DIERR_NOTINITIALIZED;
+    PDiDados f = prim ? v->dados : (PDiDados)semDesvio((void *)v->dadosV);
+    HRESULT r = f ? f(dev, tamObj, d, n, fl) : DIERR_NOTINITIALIZED;
     if (!prim) return r; // voltou pelo gancho de outro programa: quem filtra é a chamada de fora
     saiGancho(V_DIDADOS);
     if (FAILED(r) || !g_menuAberto || !d || !n || (fl & DIGDD_PEEK) || tamObj < 8) return r;
