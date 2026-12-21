@@ -85,7 +85,7 @@ static DWORD WINAPI escalaAplica(LPVOID p) {
     if (rr <= 0 || strncmp(resp, "ok", 2)) {
         if (rr < 0) escalaMsg(1, "O launcher precisa estar aberto para o upscale.");
         else escalaMsg(1, "%s", rr ? resp : "O launcher não respondeu.");
-        InterlockedExchange(&g_ov->escala, 0); escalaDevolveJanela();
+        InterlockedExchange(&g_ov->escala, 0); g_ov->escalaQuadros = 0; escalaDevolveJanela();
         return 0;
     }
     const char *modo = strstr(resp, " ia") ? "IA da NVIDIA" : strstr(resp, " intel") ? "super-resolução da Intel" : "rede neural do launcher";
@@ -96,7 +96,7 @@ static DWORD WINAPI escalaAplica(LPVOID p) {
         // o jogo voltou ao tamanho antigo (tela cheia própria, janela travada): o usuário precisa mudar nas opções do jogo
         // "janela sem borda" não serve: o jogo estica a janela de volta para a tela inteira (visto no Hollow Knight)
         escalaMsg(1, "Este jogo não deixou mudar a janela sozinho. Nas opções de vídeo do jogo escolha Modo janela (Janela sem borda NÃO funciona) e a resolução %dx%d, depois ligue de novo.", tw, th);
-        InterlockedExchange(&g_ov->escala, 0); escalaParaNoLauncher(); escalaDevolveJanela();
+        InterlockedExchange(&g_ov->escala, 0); g_ov->escalaQuadros = 0; escalaParaNoLauncher(); escalaDevolveJanela();
         return 0;
     }
     int bw = larguraDesenho();
@@ -127,7 +127,7 @@ static void escalaLiga(int liga) {
         InterlockedExchange(&g_escPedido, 1);
         t = CreateThread(NULL, 0, escalaAplica, (LPVOID)(INT_PTR)ger, 0, NULL);
     } else {
-        InterlockedExchange(&g_ov->escala, 0);
+        InterlockedExchange(&g_ov->escala, 0); g_ov->escalaQuadros = 0; // a chave de gerar quadros volta para desligada
         t = CreateThread(NULL, 0, escalaDesligaThread, NULL, 0, NULL);
     }
     if (t) CloseHandle(t);

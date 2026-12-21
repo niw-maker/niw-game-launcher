@@ -265,6 +265,7 @@ static void desenhaCursor(ID3D11DeviceContext *ctx, Desenho &d, CursorTex &c, fl
 
 #include "rede.h"
 #include "quadros.h"
+#include "info.h"
 
 // relógio de alta precisão, em milissegundos
 static double agoraMs() { static LARGE_INTEGER f = [] { LARGE_INTEGER x; QueryPerformanceFrequency(&x); return x; }(); LARGE_INTEGER c; QueryPerformanceCounter(&c); return c.QuadPart * 1000.0 / f.QuadPart; }
@@ -336,6 +337,16 @@ int wmain(int argc, wchar_t **argv) {
     // (troca de "gerar quadros") e o antigo ainda não soltou o evento, o novo abriria esse evento já sinalizado e pararia na hora.
     // O novo zera o evento aqui; o launcher também espera o antigo sair antes de abrir o novo.
     if (parar) ResetEvent(parar);
+    // canal de volta para o overlay do jogo (FPS na tela, se está gerando quadros e por que não): memória compartilhada nomeada
+    wchar_t nomeInfo[64]; swprintf_s(nomeInfo, L"Local\\NiwEscalaInfo-%lu", pid);
+    HANDLE mapInfo = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(NiwEscalaInfo), nomeInfo);
+    NiwEscalaInfo *info = mapInfo ? (NiwEscalaInfo *)MapViewOfFile(mapInfo, FILE_MAP_WRITE, 0, 0, sizeof(NiwEscalaInfo)) : nullptr;
+    auto gravaInfo = [&](float fj, float ft, float fc, bool gerando, int motivo, float hz, float msg) {
+        if (!info) return;
+        info->versao = NIW_INFO_VERSAO; info->fpsJogo = fj; info->fpsTela = ft; info->fpsCriados = fc; info->gerando = gerando ? 1 : 0;
+        info->motivo = motivo; info->hzMonitor = hz; info->msGer = msg;
+        MemoryBarrier(); InterlockedIncrement(&info->seq);
+    };
     // aberto pelo launcher com a entrada ligada a ele: quando o launcher fecha a entrada (ou cai), para
     if (GetFileType(GetStdHandle(STD_INPUT_HANDLE)) == FILE_TYPE_PIPE) {
         HANDLE t = CreateThread(nullptr, 0, [](LPVOID ev) -> DWORD {
@@ -452,6 +463,18 @@ int wmain(int argc, wchar_t **argv) {
         if (!preparaQuadros(dev.get(), gq)) { logf_("geração de quadros indisponível nesta placa: segue sem ela"); modoQ = false; }
         else logf_("geração de quadros ligada (fator %d)", fatorQuadros);
     }
+    // janela de 0,5 s do canal para o overlay (separada do resumo de 10 s do log)
+    ULONGLONG infoT = GetTickCount64(); int infoReais = 0, infoTela = 0, infoCriados = 0; double infoMsGer = 0; int infoNGer = 0;
+    bool geracaoFalhou = fatorQuadros >= 2 && !modoQ; // pediu a geração e ela não ficou disponível
+    auto motivoAgora = [&]() -> int {
+        if (fatorQuadros < 2) return NIW_MOTIVO_OK;
+        if (geracaoFalhou) return NIW_MOTIVO_INDISP;
+        if (!qOk) return NIW_MOTIVO_MEDINDO; // ainda sem o primeiro quadro: preparando
+        if (gerPesada) return NIW_MOTIVO_PESADA;
+        if (nDelta < 12 || deltaMs >= 250) return NIW_MOTIVO_MEDINDO;
+        if (!geraAtiva) return NIW_MOTIVO_RAPIDO;
+        return NIW_MOTIVO_OK;
+    };
     for (;;) {
         MSG msg; while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
         if (!IsWindow(jogo)) { logf_("o jogo fechou"); break; }
@@ -467,8 +490,9 @@ int wmain(int argc, wchar_t **argv) {
                 // (chegam em rajada) são descartados, para não contaminar o Δ
                 tUltimoReal = 0; nDelta = 0; deltaMs = 0;
                 if (frente) { while (auto velho = pool.TryGetNextFrame()) velho.Close(); }
+                if (frente) { infoT = GetTickCount64(); infoReais = infoTela = infoCriados = 0; infoMsGer = 0; infoNGer = 0; } // janela nova: o tempo escondido não entra na conta
                 if (frente) { ShowWindow(saida, SW_SHOWNOACTIVATE); SetWindowPos(saida, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
-                else { ShowWindow(saida, SW_HIDE); soltaCursor(); }
+                else { ShowWindow(saida, SW_HIDE); soltaCursor(); gravaInfo(0, 0, 0, false, motivoAgora(), (float)hzMonitor, 0); infoT = GetTickCount64(); infoReais = infoTela = infoCriados = 0; infoMsGer = 0; infoNGer = 0; }
                 logf_("jogo %s", frente ? "na frente: imagem aumentada" : "fora da frente: imagem aumentada escondida");
             }
             if (!visivel) { Sleep(50); continue; }
@@ -522,7 +546,7 @@ int wmain(int argc, wchar_t **argv) {
         if (modoQ && qOk) {
             iB = 1 - iB; // o quadro que era o atual vira o anterior
             ctx->CopySubresourceRegion(jog[iB].get(), 0, 0, 0, 0, tex.get(), 0, &caixa);
-            temPir[iB] = false; temReal = true; novoReal = true; quadrosJogoResumo++;
+            temPir[iB] = false; temReal = true; novoReal = true; quadrosJogoResumo++; infoReais++;
             // intervalo entre quadros reais: pelo relógio da própria captura (não pelo nosso), média móvel
             double t = q.SystemRelativeTime().count() / 10000.0;
             if (tUltimoReal > 0 && t - tUltimoReal > 0 && t - tUltimoReal < 500) { deltaMs = deltaMs > 0 ? deltaMs * 0.85 + (t - tUltimoReal) * 0.15 : t - tUltimoReal; nDelta++; }
@@ -601,7 +625,7 @@ int wmain(int argc, wchar_t **argv) {
         return true;
         };
         auto apresenta = [&]() {
-            quadros++; quadrosResumo++;
+            quadros++; quadrosResumo++; infoTela++;
             // a IA leva alguns quadros para entrar
             if (!foto.empty() && !fotoFeita && quadros >= 60) { salvaPng(dev.get(), ctx.get(), bb.get(), foto.c_str()); fotoFeita = true; }
             sc->Present(1, 0);
@@ -651,7 +675,7 @@ int wmain(int argc, wchar_t **argv) {
                 if (mede) { ctx->End(gts[1].get()); ctx->End(gqd.get()); gMedindo = true; }
                 double tM = agoraMs();
                 // se a rede foi trocada (auto-ajuste), mostraImagem() devolve false e não há desenho novo: não apresenta
-                if (mostraImagem()) { apresenta(); quadrosCriados++; }
+                if (mostraImagem()) { apresenta(); quadrosCriados++; infoCriados++; }
                 // meio intervalo menos meio vblank (o Present pega o vblank seguinte)
                 esperaAte(tM + deltaMs / 2 - 500.0 / hzMonitor);
                 ctx->CopyResource(ent.get(), jog[iB].get());
@@ -665,7 +689,7 @@ int wmain(int argc, wchar_t **argv) {
             if (gMedindo) {
                 D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj; UINT64 a = 0, b = 0;
                 if (ctx->GetData(gqd.get(), &dj, sizeof dj, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK && ctx->GetData(gts[0].get(), &a, sizeof a, 0) == S_OK && ctx->GetData(gts[1].get(), &b, sizeof b, 0) == S_OK) {
-                    if (!dj.Disjoint && dj.Frequency && b > a) { double ms = (double)(b - a) * 1000.0 / dj.Frequency; msGer += ms; nGer++; gerAmostra(ms); }
+                    if (!dj.Disjoint && dj.Frequency && b > a) { double ms = (double)(b - a) * 1000.0 / dj.Frequency; msGer += ms; nGer++; infoMsGer += ms; infoNGer++; gerAmostra(ms); }
                     else if (!dj.Disjoint) gerSemTempo = true; // a placa não entrega o tempo (frequência ou timestamp 0)
                     gMedindo = false;
                 }
@@ -674,6 +698,18 @@ int wmain(int argc, wchar_t **argv) {
             if (esperaTela) WaitForSingleObject(esperaTela, 50);
             if (!mostraImagem()) continue;
             apresenta();
+        }
+        {
+            ULONGLONG agoraT = GetTickCount64();
+            if (agoraT - infoT >= 500) {
+                double seg = (agoraT - infoT) / 1000.0;
+                // gerando = a decisão está ativa e criou quadros nesta janela
+                bool gerando = modoQ && qOk && geraAtiva && !gerPesada && infoCriados > 0;
+                int mot = gerando ? NIW_MOTIVO_OK : motivoAgora();
+                if (!gerando && mot == NIW_MOTIVO_OK && fatorQuadros >= 2) mot = NIW_MOTIVO_MEDINDO; // ativa, mas ainda sem quadro criado
+                gravaInfo((float)(infoReais / seg), (float)(infoTela / seg), (float)(infoCriados / seg), gerando, mot, (float)hzMonitor, infoNGer ? (float)(infoMsGer / infoNGer) : 0.0f);
+                infoT = agoraT; infoReais = infoTela = infoCriados = 0; infoMsGer = 0; infoNGer = 0;
+            }
         }
         if (GetTickCount64() - ultimoResumo > 10000) {
             double seg = (GetTickCount64() - ultimoResumo) / 1000.0;
@@ -687,6 +723,8 @@ int wmain(int argc, wchar_t **argv) {
         }
     }
     soltaCursor();
+    if (info) UnmapViewOfFile(info);
+    if (mapInfo) CloseHandle(mapInfo);
     sessao.Close(); pool.Close();
     DestroyWindow(saida);
     logf_("fim (%d quadros)", quadros);

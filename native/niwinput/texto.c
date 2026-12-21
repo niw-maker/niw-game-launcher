@@ -5,6 +5,7 @@
 // Quem inclui precisa ter logf_() e envInt() antes. A DLL (niwinput.dll) define NIW_DLL: nela ficam também
 // os ganchos que seguram a entrada do jogo (entrada.c) e o estado que a camada Vulkan usa junto.
 #include <math.h>
+#include "../niwescala/info.h" // canal do Niw Escala para o overlay (FPS na tela, geração de quadros)
 
 // ---------------------------------------------------------------- estado do overlay
 // Na camada Vulkan, se a DLL estiver no mesmo jogo, o estado usado é o DELA (um menu só para os dois)
@@ -61,6 +62,9 @@ static void leInfoJogo(void) {
     if (!InterlockedExchange(&uma, 1)) {
         g_abrirNoInicio = envInt(L"NIWINPUT_MENU", 0);
         g_testeClique = envInt(L"NIWINPUT_TESTE_CLIQUE", -1);
+        // teste (fotos do menu): 1 = upscale ligado, 2 = upscale e geração de quadros ligados, sem chamar o launcher
+        int te = envInt(L"NIWINPUT_TESTE_ESCALA", 0);
+        if (te > 0) { g_ov->escala = 1; g_ov->escalaQuadros = te >= 2; }
         if (envInt(L"NIWINPUT_TESTE_BACKUP", 0) && g_idJogo) { HANDLE t = CreateThread(NULL, 0, pedeBackup, NULL, 0, NULL); if (t) CloseHandle(t); }
     }
 }
@@ -76,6 +80,49 @@ static void contaQuadro(void) {
     g_quadros++; g_quadrosTotal++;
     double dt = (double)(t.QuadPart - g_t0.QuadPart) / (double)g_freq.QuadPart;
     if (dt >= 0.5) { g_fps = (float)(g_quadros / dt); g_ms = (float)(dt * 1000.0 / g_quadros); g_quadros = 0; g_t0 = t; }
+}
+
+// ---------------------------------------------------------------- canal do Niw Escala (memória compartilhada, só leitura)
+// Enquanto o upscale está ligado, abre "Local\NiwEscalaInfo-<pid>" (tenta de novo só a cada 1 s) e devolve uma cópia dos dados
+// se o niwescala está vivo (seq mudou nos últimos 2 s). O mapeamento, uma vez aberto, fica até o jogo fechar (36 bytes): assim
+// nenhuma thread de desenho lê uma vista já solta, e um niwescala reiniciado (mesmo pid) cai no mesmo objeto.
+// Várias threads de desenho (D3D + GL/Vulkan no mesmo jogo) passam aqui: a trava protege o estado; cada thread recebe a sua cópia.
+static SRWLOCK g_infoTrava = SRWLOCK_INIT;
+static HANDLE g_infoMap; static const NiwEscalaInfo *g_infoVista; static ULONGLONG g_infoTentou, g_infoMudou; static LONG g_infoSeq = -1;
+static __declspec(thread) NiwEscalaInfo t_infoCopia;
+
+static const NiwEscalaInfo *infoEscala(void) {
+    ULONGLONG agora = GetTickCount64();
+    const NiwEscalaInfo *r = NULL;
+    AcquireSRWLockExclusive(&g_infoTrava);
+    if (!g_ov->escala) g_infoSeq = -1; // ao religar, só vale depois que o seq andar (não mostra dado de um niwescala antigo)
+    else {
+        if (!g_infoVista && agora - g_infoTentou >= 1000) {
+            g_infoTentou = agora;
+            // NIWINPUT_TESTE_INFO=<pid>: teste, lê o canal de outro processo (um niwescala rodando em outro jogo de teste)
+            WCHAR nome[64]; wsprintfW(nome, L"Local\\NiwEscalaInfo-%lu", (DWORD)envInt(L"NIWINPUT_TESTE_INFO", (int)GetCurrentProcessId()));
+            HANDLE m = OpenFileMappingW(FILE_MAP_READ, FALSE, nome);
+            const NiwEscalaInfo *v = m ? (const NiwEscalaInfo *)MapViewOfFile(m, FILE_MAP_READ, 0, 0, sizeof(NiwEscalaInfo)) : NULL;
+            if (v) { g_infoMap = m; g_infoVista = v; g_infoSeq = -1; }
+            else if (m) CloseHandle(m);
+        }
+        if (g_infoVista) {
+            t_infoCopia = *g_infoVista;
+            if (t_infoCopia.versao == NIW_INFO_VERSAO && t_infoCopia.seq != 0) {
+                if (g_infoSeq == -1) { g_infoSeq = t_infoCopia.seq; g_infoMudou = 0; } // primeira leitura: espera o seq andar
+                else if (t_infoCopia.seq != g_infoSeq) { g_infoSeq = t_infoCopia.seq; g_infoMudou = agora; }
+                if (g_infoMudou && agora - g_infoMudou <= 2000) r = &t_infoCopia; // senão: niwescala parado ou fechado, dados velhos
+            }
+        }
+    }
+    ReleaseSRWLockExclusive(&g_infoTrava);
+    return r;
+}
+
+// geração de quadros ativa agora (mostrando quadros criados)? devolve os dados, senão NULL
+static const NiwEscalaInfo *infoGerando(void) {
+    const NiwEscalaInfo *i = infoEscala();
+    return i && i->gerando ? i : NULL;
 }
 
 // ---------------------------------------------------------------- menu: a janela do jogo não recebe a entrada
@@ -242,7 +289,7 @@ static void acaoMenu(int a) {
     } else if (a == A_FECHAR) fechaMenu();
     else if (a == A_ESCALA) escalaLiga(!g_ov->escala);
     else if (a == A_FATOR0 || a == A_FATOR1) { int f = a - A_FATOR0; if (f != g_ov->escalaFator) { g_ov->escalaFator = f; if (g_ov->escala) escalaLiga(1); } }
-    else if (a == A_QUADROS) { g_ov->escalaQuadros = !g_ov->escalaQuadros; if (g_ov->escala) escalaLiga(1); } // reaplica: o launcher reinicia o Niw Escala com o valor novo
+    else if (a == A_QUADROS) { if (!g_ov->escala) return; /* trava: precisa do upscale ligado */ g_ov->escalaQuadros = !g_ov->escalaQuadros; if (g_ov->escala) escalaLiga(1); } // reaplica: o launcher reinicia o Niw Escala com o valor novo
 }
 
 // cursor em pixels da tela do jogo (a tela pode ter outro tamanho que a área da janela)
@@ -540,13 +587,21 @@ static const float COR_VERDE[4] = { 0.64f, 0.90f, 0.21f, 1 }, COR_BRANCO[4] = { 
     COR_VEU[4] = { 0.02f, 0.03f, 0.05f, 0.78f }, COR_BARRA[4] = { 0.06f, 0.07f, 0.10f, 0.97f }, COR_CARTAO[4] = { 0.10f, 0.12f, 0.16f, 0.97f },
     COR_LINHA[4] = { 1, 1, 1, 0.07f }, COR_TITULO[4] = { 0.56f, 0.63f, 0.72f, 1 }, COR_APAGADO[4] = { 0.30f, 0.33f, 0.38f, 1 },
     COR_BOTAO[4] = { 1, 1, 1, 0.08f }, COR_BOTAO_FOCO[4] = { 1, 1, 1, 0.18f }, COR_ROSA_FRACO[4] = { 0.96f, 0.45f, 0.71f, 0.30f },
-    COR_ROSA_FOCO[4] = { 1.0f, 0.58f, 0.80f, 1 }, COR_AVISO[4] = { 1.0f, 0.76f, 0.30f, 1 };
+    COR_ROSA_FOCO[4] = { 1.0f, 0.58f, 0.80f, 1 }, COR_AVISO[4] = { 1.0f, 0.76f, 0.30f, 1 },
+    COR_CHAVE_OFF[4] = { 0.18f, 0.20f, 0.24f, 0.55f }, COR_KNOB_OFF[4] = { 0.6f, 0.62f, 0.66f, 0.45f };
 
 static void montaContador(void) {
     float px = g_H / 45.0f; if (px < 14) px = 14;
-    char num[16], ms[24];
-    if (g_fps > 0) sprintf_s(num, sizeof num, "%d", (int)(g_fps + 0.5f)); else strcpy_s(num, sizeof num, "--");
-    if (g_ms > 0) sprintf_s(ms, sizeof ms, "  %.1f ms", g_ms); else ms[0] = 0;
+    char num[16], ms[48];
+    const NiwEscalaInfo *ger = infoGerando();
+    if (ger) {
+        // com a geração de quadros, o número é o FPS da TELA; o resto mostra de onde vem
+        sprintf_s(num, sizeof num, "%d", (int)(ger->fpsTela + 0.5f));
+        sprintf_s(ms, sizeof ms, "  %d reais + %d criados", (int)(ger->fpsJogo + 0.5f), (int)(ger->fpsCriados + 0.5f));
+    } else {
+        if (g_fps > 0) sprintf_s(num, sizeof num, "%d", (int)(g_fps + 0.5f)); else strcpy_s(num, sizeof num, "--");
+        if (g_ms > 0) sprintf_s(ms, sizeof ms, "  %.1f ms", g_ms); else ms[0] = 0;
+    }
     float pad = px * 0.28f, larg = largura(&g_neg, num, px) + largura(&g_neg, " FPS", px) + largura(&g_neg, ms, px * 0.8f);
     float margem = px / 3;
     float x = (opt_fpsPos & 1) ? g_W - margem - larg - 2 * pad : margem;
@@ -640,10 +695,18 @@ static void montaMenu(void) {
     float x0 = (W - 3 * cw - 2 * vao) / 2, y0 = bt + (H - bt - bb - ch) / 2, p = 24 * s;
     // desempenho: FPS agora, chave do contador e o canto dele
     cartao(x0, y0, cw, ch, IC_FPS, "DESEMPENHO", s);
-    if (g_fps > 0) sprintf_s(t, sizeof t, "%d", (int)(g_fps + 0.5f)); else strcpy_s(t, sizeof t, "--");
+    const NiwEscalaInfo *ger = infoGerando();
+    if (ger) sprintf_s(t, sizeof t, "%d", (int)(ger->fpsTela + 0.5f));
+    else if (g_fps > 0) sprintf_s(t, sizeof t, "%d", (int)(g_fps + 0.5f)); else strcpy_s(t, sizeof t, "--");
     float fx = escreve(&g_neg, t, x0 + p, y0 + 72 * s, 64 * s, COR_VERDE);
     escreve(&g_neg, " FPS", fx, y0 + 98 * s, 30 * s, COR_BRANCO);
-    if (g_ms > 0) { sprintf_s(t, sizeof t, "%.1f ms por quadro", g_ms); escreve(&g_reg, t, x0 + p, y0 + 142 * s, 18 * s, COR_TITULO); }
+    if (ger) {
+        sprintf_s(t, sizeof t, "%d reais + %d criados (geração de quadros)", (int)(ger->fpsJogo + 0.5f), (int)(ger->fpsCriados + 0.5f));
+        char u[200]; cp1252(t, u, sizeof u);
+        float px = 18 * s, cabe = cw - 2 * p, l = largura(&g_reg, u, px);
+        if (l > cabe) px *= cabe / l;
+        escreve(&g_reg, u, x0 + p, y0 + 142 * s, px, COR_TITULO);
+    } else if (g_ms > 0) { sprintf_s(t, sizeof t, "%.1f ms por quadro", g_ms); escreve(&g_reg, t, x0 + p, y0 + 142 * s, 18 * s, COR_TITULO); }
     float ly = y0 + 196 * s;
     escreveU(&g_reg, "Mostrar o FPS na tela", x0 + p, ly + 2 * s, 21 * s, COR_BRANCO);
     chave(A_FPS, g_fpsVisivel, x0 + cw - p - 54 * s, ly, s);
@@ -677,8 +740,17 @@ static void montaMenu(void) {
     escreveU(&g_reg, "Aumentar a imagem do jogo", x2 + p, ly + 2 * s, 21 * s, COR_BRANCO);
     chave(A_ESCALA, g_ov->escala != 0, x2 + cw - p - 54 * s, ly, s);
     ly += 52 * s;
-    escreveU(&g_reg, "Gerar quadros (2x FPS)", x2 + p, ly + 2 * s, 21 * s, COR_BRANCO);
-    chave(A_QUADROS, g_ov->escalaQuadros != 0, x2 + cw - p - 54 * s, ly, s);
+    if (g_ov->escala) {
+        escreveU(&g_reg, "Gerar quadros (2x FPS)", x2 + p, ly + 2 * s, 21 * s, COR_BRANCO);
+        chave(A_QUADROS, g_ov->escalaQuadros != 0, x2 + cw - p - 54 * s, ly, s);
+    } else {
+        // trava: sem o upscale ligado a chave fica apagada e não recebe clique (nem foco do teclado/controle)
+        escreveU(&g_reg, "Gerar quadros (2x FPS)", x2 + p, ly - 6 * s, 21 * s, COR_TITULO);
+        escreveU(&g_reg, "Ligue o upscale primeiro", x2 + p, ly + 20 * s, 15 * s, COR_APAGADO);
+        float w = 54 * s, h = 30 * s, k = h - 8 * s, cx = x2 + cw - p - w;
+        arredondado(cx, ly, cx + w, ly + h, h / 2, COR_CHAVE_OFF);
+        quadG(&g_disco, cx + 4 * s, ly + 4 * s, cx + 4 * s + k, ly + 4 * s + k, COR_KNOB_OFF);
+    }
     ly += 52 * s;
     escreveU(&g_reg, "Resolução do jogo", x2 + p, ly, 18 * s, COR_TITULO);
     ly += 28 * s;
@@ -700,7 +772,27 @@ static void montaMenu(void) {
         ly += 72 * s;
     }
     // situação (ligado, aviso do que fazer no jogo, etc.), em até 4 linhas
-    if (g_ov->escalaMsg[0]) paragrafo(&g_reg, g_ov->escalaMsg, x2 + p, ly, cw - 2 * p, 17 * s, g_ov->escalaMsgCor ? COR_AVISO : COR_VERDE, 4);
+    // + a situação da geração de quadros (pedida, mas parada), em laranja
+    char motivo[320]; motivo[0] = 0;
+    if (g_ov->escala && g_ov->escalaQuadros) {
+        const NiwEscalaInfo *in = infoEscala();
+        if (in) switch (in->motivo) {
+        case NIW_MOTIVO_RAPIDO: {
+            int hz = (int)(in->hzMonitor + 0.5f), lim = (int)floorf(in->hzMonitor / 2 / 1.05f);
+            sprintf_s(motivo, sizeof motivo, "Geração parada: o jogo faz %d FPS e o dobro não cabe no monitor de %dHz. Limite o FPS do jogo a %d ou menos.", (int)(in->fpsJogo + 0.5f), hz, lim);
+            break; }
+        case NIW_MOTIVO_PESADA: strcpy_s(motivo, sizeof motivo, "Geração parada: a placa demorou demais para criar os quadros."); break;
+        case NIW_MOTIVO_MEDINDO: strcpy_s(motivo, sizeof motivo, "Geração aguardando: medindo o FPS do jogo..."); break;
+        case NIW_MOTIVO_INDISP: strcpy_s(motivo, sizeof motivo, "Geração de quadros indisponível nesta placa."); break;
+        }
+    }
+    if (motivo[0]) {
+        char u[320]; cp1252(motivo, u, sizeof u);
+        // aviso do launcher (Modo janela etc.) tem prioridade, em 2 linhas; a mensagem de "ligado" cede lugar à situação
+        int mostraMsg = g_ov->escalaMsg[0] && g_ov->escalaMsgCor;
+        if (mostraMsg) paragrafo(&g_reg, g_ov->escalaMsg, x2 + p, ly, cw - 2 * p, 17 * s, COR_AVISO, 2);
+        paragrafo(&g_reg, u, x2 + p, ly + (mostraMsg ? 48 * s : 0), cw - 2 * p, 17 * s, COR_AVISO, mostraMsg ? 2 : 4);
+    } else if (g_ov->escalaMsg[0]) paragrafo(&g_reg, g_ov->escalaMsg, x2 + p, ly, cw - 2 * p, 17 * s, g_ov->escalaMsgCor ? COR_AVISO : COR_VERDE, 4);
 
     // barra de baixo: atalhos e voltar ao jogo
     caixa(0, H - bb, W, H, COR_BARRA);
