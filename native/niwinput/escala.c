@@ -93,7 +93,8 @@ static DWORD WINAPI escalaAplica(LPVOID p) {
     RECT c; GetClientRect(w, &c);
     if (abs(c.right - tw) > tw / 10 || abs(c.bottom - th) > th / 10) {
         // o jogo voltou ao tamanho antigo (tela cheia própria, janela travada): o usuário precisa mudar nas opções do jogo
-        escalaMsg(1, "Este jogo não deixou mudar a janela sozinho. Nas opções de vídeo do jogo escolha Modo janela (ou Janela sem borda) e a resolução %dx%d, depois ligue de novo.", tw, th);
+        // "janela sem borda" não serve: o jogo estica a janela de volta para a tela inteira (visto no Hollow Knight)
+        escalaMsg(1, "Este jogo não deixou mudar a janela sozinho. Nas opções de vídeo do jogo escolha Modo janela (Janela sem borda NÃO funciona) e a resolução %dx%d, depois ligue de novo.", tw, th);
         InterlockedExchange(&g_ov->escala, 0); escalaParaNoLauncher(); escalaDevolveJanela();
         return 0;
     }

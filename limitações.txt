@@ -29,6 +29,8 @@ v0.22.0 — Upscale com IA pelo menu do jogo (20/12/2026)
   tira o jogo da tela cheia exclusiva sozinho quando o jogo usa DirectX 10/11/12. Em DirectX 9 e OpenGL com
   tela cheia exclusiva, e em jogos que voltam sozinhos para o tamanho da tela, o menu avisa o que mudar nas
   opções de vídeo do jogo (modo janela + a resolução mostrada).
+- Só o "Modo janela" do jogo funciona; "Janela sem borda" não: nesse modo o jogo estica a janela de volta
+  para a tela inteira (testado pelo Lucas no Hollow Knight em 21/12/2026). O aviso do menu deixa isso claro.
 - Se o jogo não reduzir a resolução interna quando a janela diminui, o menu avisa que ele ainda desenha
   grande (o upscale funciona, mas sem ganhar desempenho) e diz a resolução a escolher no jogo.
 - A IA é a da NVIDIA (RTX 20 ou mais nova). Em outras placas é um aumento comum (melhor que o do Windows, mas
